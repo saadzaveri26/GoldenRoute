@@ -1,7 +1,7 @@
 # GoldenRoute Progress
 
 ## Current Status
-- M1 (Data) complete. Ready to start M2 (Readiness Engine) when instructed.
+- M2 (Readiness Engine) complete. Ready for M3 (Routing) when instructed.
 
 ## Milestones
 
@@ -11,9 +11,9 @@
 - [x] Seeded generator
 
 ### M2: Readiness Engine
-- [ ] Score, confidence band, expected time to care
-- [ ] Primary and backup selection
-- [ ] Unit tests for readiness maths
+- [x] Score, confidence band, expected time to care
+- [x] Primary and backup selection
+- [x] Unit tests for readiness maths
 
 ### M3: Routing
 - [ ] OSRM running locally
@@ -47,3 +47,4 @@
 - Verified both apps start and respond (`200 OK`); `npm run build` passes.
 - Completed `/impeccable init` and wrote `PRODUCT.md` with recommended defaults.
 - M1: Added `schemas.py`, `docs/schema.md`, 24 real Mumbai hospitals, deterministic seeded generator, `app_build/.data/hospitals.json`, and 4 passing unit tests. Next: M2 (Readiness Engine).
+- M2: Added `engine/config.py`, `engine/readiness.py`, `engine/ranking.py`, `engine/backup.py`, and 6 passing readiness unit tests (10/10 total). Next: M3 (Routing).
