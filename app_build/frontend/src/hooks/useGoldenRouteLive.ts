@@ -37,6 +37,7 @@ export interface LiveState {
   activeFloods: string[]
   activeTraffic: string[]
   freshness: FreshnessState
+  snapshotSavedAt: string | null
   serverTime: string | null
   toast: string | null
   latestPreAlert: PreAlertPayload | null
@@ -50,6 +51,7 @@ export function useGoldenRouteLive(caseType: CaseType) {
     activeFloods: [],
     activeTraffic: [],
     freshness: 'estimated',
+    snapshotSavedAt: null,
     serverTime: null,
     toast: null,
     latestPreAlert: null,
@@ -68,6 +70,7 @@ export function useGoldenRouteLive(caseType: CaseType) {
         ...prev,
         hospitals: data,
         freshness: 'live',
+        snapshotSavedAt: new Date().toISOString(),
       }))
     } catch {
       const cached = await loadSnapshot()
@@ -76,6 +79,7 @@ export function useGoldenRouteLive(caseType: CaseType) {
           ...prev,
           hospitals: cached.hospitals,
           freshness: 'cached',
+          snapshotSavedAt: cached.savedAt,
         }))
       }
     }

@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Activity, Ambulance, GitCompare } from 'lucide-react'
+import { Activity, Ambulance, BellRing, GitCompare } from 'lucide-react'
 import { ComparePanel } from './components/ComparePanel'
 import { HospitalDetailPanel } from './components/HospitalDetailPanel'
 import { MumbaiTwinMap } from './components/MumbaiTwinMap'
+import { PreAlertCard } from './components/PreAlertCard'
 import { ScenarioPanel } from './components/ScenarioPanel'
 import { TwinLegend } from './components/TwinLegend'
 import { type RunComparison, useGoldenRouteLive } from './hooks/useGoldenRouteLive'
@@ -19,12 +20,16 @@ export function App() {
   const [caseType, setCaseType] = useState<CaseType>('stroke')
   const [selectedHospital, setSelectedHospital] = useState<RankedHospital | null>(null)
   const [compareRun, setCompareRun] = useState<RunComparison | null>(null)
+  const [showPreAlert, setShowPreAlert] = useState(true)
   const live = useGoldenRouteLive(caseType)
 
   const activeAmb = live.ambulances[0] ?? null
   const primaryId = activeAmb?.primary ?? live.hospitals[0]?.hospital.hospital_id ?? null
   const backupId = activeAmb?.backup ?? live.hospitals[1]?.hospital.hospital_id ?? null
   const topHospital = live.hospitals[0] ?? null
+  const primaryHospitalName =
+    live.hospitals.find((h) => h.hospital.hospital_id === primaryId)?.hospital.name ??
+    'Receiving Hospital'
 
   const toggleCompare = async () => {
     if (compareRun) {
@@ -99,6 +104,21 @@ export function App() {
             <GitCompare className="h-3.5 w-3.5" />
             Compare Mode
           </button>
+
+          {live.latestPreAlert && (
+            <button
+              type="button"
+              onClick={() => setShowPreAlert((v) => !v)}
+              className={`flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium ${
+                showPreAlert
+                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                  : 'border-slate-700 bg-slate-950 text-slate-200 hover:border-emerald-400'
+              }`}
+            >
+              <BellRing className="h-3.5 w-3.5" />
+              Pre-Alert
+            </button>
+          )}
         </div>
       </header>
 
@@ -141,8 +161,15 @@ export function App() {
         )}
       </div>
 
-      {/* Right stack: Compare Mode or Selected Hospital Panel */}
-      <div className="pointer-events-none absolute right-4 top-20 z-10 flex flex-col gap-2.5">
+      {/* Right stack: Pre-Alert, Compare Mode, or Selected Hospital Panel */}
+      <div className="pointer-events-none absolute right-4 top-20 z-10 flex max-h-[calc(100vh-6rem)] flex-col gap-2.5 overflow-y-auto">
+        {showPreAlert && live.latestPreAlert && (
+          <PreAlertCard
+            preAlert={live.latestPreAlert}
+            hospitalName={primaryHospitalName}
+            onClose={() => setShowPreAlert(false)}
+          />
+        )}
         {compareRun && (
           <ComparePanel run={compareRun} onClose={() => setCompareRun(null)} />
         )}
@@ -158,7 +185,7 @@ export function App() {
 
       {/* Persistent bottom-left legend */}
       <footer className="pointer-events-none absolute bottom-4 left-4 z-10">
-        <TwinLegend freshness={live.freshness} />
+        <TwinLegend freshness={live.freshness} snapshotSavedAt={live.snapshotSavedAt} />
       </footer>
     </main>
   )

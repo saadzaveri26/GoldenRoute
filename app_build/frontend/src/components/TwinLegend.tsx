@@ -2,9 +2,14 @@ import type { FreshnessState } from '../types/goldenroute'
 
 interface TwinLegendProps {
   freshness: FreshnessState
+  snapshotSavedAt: string | null
 }
 
-export function TwinLegend({ freshness }: TwinLegendProps) {
+export function TwinLegend({ freshness, snapshotSavedAt }: TwinLegendProps) {
+  const savedLabel = snapshotSavedAt
+    ? new Date(snapshotSavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : null
+
   return (
     <div className="pointer-events-auto rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-slate-200 shadow-lg">
       <div className="flex flex-wrap items-center gap-4">
@@ -19,6 +24,11 @@ export function TwinLegend({ freshness }: TwinLegendProps) {
             }`}
           />
           <span className="font-medium capitalize">{freshness}</span>
+          {freshness === 'cached' && savedLabel && (
+            <span className="font-mono text-[11px] text-amber-300">
+              (snapshot {savedLabel})
+            </span>
+          )}
         </div>
 
         <span className="text-slate-500">|</span>

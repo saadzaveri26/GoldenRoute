@@ -1,7 +1,7 @@
 # GoldenRoute Progress
 
 ## Current Status
-- M6 (Scenario Panel & Compare Mode) complete. Ready for M7 (Pre-Alert & Resilience) when instructed.
+- M7 (Pre-Alert & Resilience) complete. Ready for M8 (Demo Mode & Polish) when instructed.
 
 ## Milestones
 
@@ -32,9 +32,9 @@
 - [x] Compare mode (nearest vs readiness)
 
 ### M7: Pre-Alert & Resilience
-- [ ] Pre-alert card
-- [ ] Privacy fields (DPDP-aligned minimal payload)
-- [ ] Offline snapshot indicator
+- [x] Pre-alert card
+- [x] Privacy fields (DPDP-aligned minimal payload)
+- [x] Offline snapshot indicator
 
 ### M8: Demo Mode & Polish
 - [ ] Demo mode with a scripted scenario
@@ -52,3 +52,4 @@
 - M4: Added `SimulationManager` (`sim/state.py`), REST routes (`GET /hospitals`, `POST /incident`, `POST /scenario`, `GET /snapshot`, `GET /runs/{seed}`), WebSocket `/ws`, strict `PreAlertPayload`, and 5 passing live-layer tests (20/20 total). Next: M5 (3D Twin).
 - M5: Added deck.gl 3D twin (`MumbaiTwinMap.tsx` with `ColumnLayer` readiness towers + confidence caps, `no-feed` rings, `PathLayer` primary/backup routes, decision-point & ambulance markers, `PolygonLayer` flood/traffic zones, WebGL 2D fallback), `HospitalDetailPanel.tsx`, `TwinLegend.tsx`, `useGoldenRouteLive.ts` + `snapshotCache.ts`; `npm run build` passes. Next: M6 (Scenario Panel & Compare Mode).
 - M6: Added `ScenarioPanel.tsx` (flood, traffic, hospital failure, reset), `ComparePanel.tsx` (`GET /runs/{seed}` labelled `Simulation, seed 42`), recorded `app_build/.data/runs/42.json`; `npm run build` passes. Next: M7 (Pre-Alert & Resilience).
+- M7: Added `PreAlertCard.tsx` (minimal DPDP-aligned fields, live ETA countdown, department acknowledgment checklist, readiness bar) and snapshot timestamp indicator in `TwinLegend.tsx`; `npm run build` passes. Next: M8 (Demo Mode & Polish).
