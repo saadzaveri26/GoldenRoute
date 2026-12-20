@@ -1,0 +1,72 @@
+{
+  "seed": 42,
+  "source": "simulated",
+  "incidents": [
+    {
+      "incident_index": 1,
+      "case_type": "stroke",
+      "origin": {
+        "lat": 19.0623,
+        "lon": 72.8125
+      },
+      "nearest_hospital": "Holy Family Hospital",
+      "nearest_expected_minutes": 6.7,
+      "recommended_hospital": "Holy Family Hospital",
+      "recommended_expected_minutes": 6.7
+    },
+    {
+      "incident_index": 2,
+      "case_type": "cardiac",
+      "origin": {
+        "lat": 19.004,
+        "lon": 72.8323
+      },
+      "nearest_hospital": "Gleneagles Hospital (Global)",
+      "nearest_expected_minutes": 11.39,
+      "recommended_hospital": "King Edward Memorial (KEM) Hospital",
+      "recommended_expected_minutes": 10.51
+    },
+    {
+      "incident_index": 3,
+      "case_type": "trauma",
+      "origin": {
+        "lat": 19.0778,
+        "lon": 72.8777
+      },
+      "nearest_hospital": "Asian Heart Institute",
+      "nearest_expected_minutes": 20.56,
+      "recommended_hospital": "Lokmanya Tilak Municipal General (Sion) Hospital",
+      "recommended_expected_minutes": 18.05
+    },
+    {
+      "incident_index": 4,
+      "case_type": "obstetric",
+      "origin": {
+        "lat": 19.1027,
+        "lon": 72.8187
+      },
+      "nearest_hospital": "Dr RN Cooper Municipal General Hospital",
+      "nearest_expected_minutes": 19.95,
+      "recommended_hospital": "Kokilaben Dhirubhai Ambani Hospital",
+      "recommended_expected_minutes": 12.4
+    },
+    {
+      "incident_index": 5,
+      "case_type": "stroke",
+      "origin": {
+        "lat": 19.0275,
+        "lon": 72.813
+      },
+      "nearest_hospital": "PD Hinduja Hospital",
+      "nearest_expected_minutes": 10.34,
+      "recommended_hospital": "PD Hinduja Hospital",
+      "recommended_expected_minutes": 10.34
+    }
+  ],
+  "summary": {
+    "nearest_avg_expected_minutes": 13.79,
+    "goldenroute_avg_expected_minutes": 11.6,
+    "minutes_saved_avg": 2.19,
+    "potential_bounces_avoided": 3
+  }
+}

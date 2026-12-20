@@ -1,9 +1,11 @@
 import { useState } from 'react'
-import { Activity, Ambulance } from 'lucide-react'
+import { Activity, Ambulance, GitCompare } from 'lucide-react'
+import { ComparePanel } from './components/ComparePanel'
 import { HospitalDetailPanel } from './components/HospitalDetailPanel'
 import { MumbaiTwinMap } from './components/MumbaiTwinMap'
+import { ScenarioPanel } from './components/ScenarioPanel'
 import { TwinLegend } from './components/TwinLegend'
-import { useGoldenRouteLive } from './hooks/useGoldenRouteLive'
+import { type RunComparison, useGoldenRouteLive } from './hooks/useGoldenRouteLive'
 import type { CaseType, RankedHospital } from './types/goldenroute'
 
 const CASE_TYPES: { value: CaseType; label: string }[] = [
@@ -16,12 +18,22 @@ const CASE_TYPES: { value: CaseType; label: string }[] = [
 export function App() {
   const [caseType, setCaseType] = useState<CaseType>('stroke')
   const [selectedHospital, setSelectedHospital] = useState<RankedHospital | null>(null)
+  const [compareRun, setCompareRun] = useState<RunComparison | null>(null)
   const live = useGoldenRouteLive(caseType)
 
   const activeAmb = live.ambulances[0] ?? null
   const primaryId = activeAmb?.primary ?? live.hospitals[0]?.hospital.hospital_id ?? null
   const backupId = activeAmb?.backup ?? live.hospitals[1]?.hospital.hospital_id ?? null
   const topHospital = live.hospitals[0] ?? null
+
+  const toggleCompare = async () => {
+    if (compareRun) {
+      setCompareRun(null)
+      return
+    }
+    const run = await live.fetchRun(42)
+    if (run) setCompareRun(run)
+  }
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-slate-950 text-slate-100">
@@ -74,11 +86,24 @@ export function App() {
             <Ambulance className="h-3.5 w-3.5" />
             Dispatch Test Incident
           </button>
+
+          <button
+            type="button"
+            onClick={() => void toggleCompare()}
+            className={`flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium ${
+              compareRun
+                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                : 'border-slate-700 bg-slate-950 text-slate-200 hover:border-amber-400'
+            }`}
+          >
+            <GitCompare className="h-3.5 w-3.5" />
+            Compare Mode
+          </button>
         </div>
       </header>
 
-      {/* Top recommendation summary + toast */}
-      <div className="pointer-events-none absolute left-4 top-20 z-10 flex max-w-sm flex-col gap-2">
+      {/* Left stack: Recommendation summary + Scenario panel + Toast */}
+      <div className="pointer-events-none absolute left-4 top-20 z-10 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2.5">
         {topHospital && (
           <button
             type="button"
@@ -95,6 +120,13 @@ export function App() {
           </button>
         )}
 
+        <ScenarioPanel
+          activeFloods={live.activeFloods}
+          activeTraffic={live.activeTraffic}
+          primaryHospitalId={primaryId}
+          onTrigger={(type, params) => void live.triggerScenario(type, params)}
+        />
+
         {live.toast && (
           <div className="pointer-events-auto flex items-start justify-between gap-2 rounded-lg border border-amber-500/40 bg-slate-900 px-3 py-2 text-xs text-amber-200 shadow-lg">
             <span>{live.toast}</span>
@@ -109,17 +141,20 @@ export function App() {
         )}
       </div>
 
-      {/* Selected hospital side panel */}
-      {selectedHospital && (
-        <div className="pointer-events-none absolute right-4 top-20 z-10">
+      {/* Right stack: Compare Mode or Selected Hospital Panel */}
+      <div className="pointer-events-none absolute right-4 top-20 z-10 flex flex-col gap-2.5">
+        {compareRun && (
+          <ComparePanel run={compareRun} onClose={() => setCompareRun(null)} />
+        )}
+        {selectedHospital && (
           <HospitalDetailPanel
             item={selectedHospital}
             isPrimary={selectedHospital.hospital.hospital_id === primaryId}
             isBackup={selectedHospital.hospital.hospital_id === backupId}
             onClose={() => setSelectedHospital(null)}
           />
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Persistent bottom-left legend */}
       <footer className="pointer-events-none absolute bottom-4 left-4 z-10">

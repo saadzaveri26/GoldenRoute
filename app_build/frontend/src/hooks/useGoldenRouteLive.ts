@@ -12,6 +12,25 @@ import type {
 const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://127.0.0.1:8000'
 const WS_URL = (import.meta.env.VITE_WS_URL as string | undefined) ?? 'ws://127.0.0.1:8000/ws'
 
+export interface RunComparison {
+  seed: number
+  source: 'simulated' | 'real'
+  incidents: {
+    incident_index: number
+    case_type: CaseType
+    nearest_hospital: string
+    nearest_expected_minutes: number
+    recommended_hospital: string
+    recommended_expected_minutes: number
+  }[]
+  summary: {
+    nearest_avg_expected_minutes: number
+    goldenroute_avg_expected_minutes: number
+    minutes_saved_avg: number
+    potential_bounces_avoided: number
+  }
+}
+
 export interface LiveState {
   hospitals: RankedHospital[]
   ambulances: ActiveAmbulance[]
@@ -127,12 +146,27 @@ export function useGoldenRouteLive(caseType: CaseType) {
             void fetchHospitals(caseType)
           } else if (type === 'scenario_applied') {
             const ev = msg.event as string
-            const target = (msg.name as string) ?? (msg.target as string) ?? ''
-            setState((prev) => ({
-              ...prev,
-              toast: `Scenario applied: ${ev} (${target})`,
-              serverTime,
-            }))
+            const targetId = (msg.target as string) ?? ''
+            const targetName = (msg.name as string) ?? targetId
+            setState((prev) => {
+              let nextFloods = prev.activeFloods
+              let nextTraffic = prev.activeTraffic
+              if (ev === 'flood' && targetId && !nextFloods.includes(targetId)) {
+                nextFloods = [...nextFloods, targetId]
+              } else if (ev === 'traffic' && targetId && !nextTraffic.includes(targetId)) {
+                nextTraffic = [...nextTraffic, targetId]
+              } else if (ev === 'reset') {
+                nextFloods = []
+                nextTraffic = []
+              }
+              return {
+                ...prev,
+                activeFloods: nextFloods,
+                activeTraffic: nextTraffic,
+                toast: `Scenario: ${ev} (${targetName})`,
+                serverTime,
+              }
+            })
             void fetchHospitals(caseType)
           } else if (type === 'pre_alert') {
             setState((prev) => ({
@@ -203,6 +237,53 @@ export function useGoldenRouteLive(caseType: CaseType) {
     }))
   }, [caseType])
 
+  const triggerScenario = useCallback(
+    async (
+      type: 'flood' | 'traffic' | 'hospital_failure' | 'reset',
+      params: Record<string, unknown> = {},
+    ) => {
+      const resp = await fetch(`${API_URL}/scenario`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type, params }),
+      })
+      if (!resp.ok) return
+
+      setState((prev) => {
+        let nextFloods = prev.activeFloods
+        let nextTraffic = prev.activeTraffic
+        if (type === 'flood' && typeof params.zone_id === 'string') {
+          if (!nextFloods.includes(params.zone_id)) nextFloods = [...nextFloods, params.zone_id]
+        } else if (type === 'traffic' && typeof params.corridor_id === 'string') {
+          if (!nextTraffic.includes(params.corridor_id)) {
+            nextTraffic = [...nextTraffic, params.corridor_id]
+          }
+        } else if (type === 'reset') {
+          nextFloods = []
+          nextTraffic = []
+        }
+        return {
+          ...prev,
+          activeFloods: nextFloods,
+          activeTraffic: nextTraffic,
+          ambulances: type === 'reset' ? [] : prev.ambulances,
+        }
+      })
+      await fetchHospitals(caseType)
+    },
+    [caseType, fetchHospitals],
+  )
+
+  const fetchRun = useCallback(async (seed: number): Promise<RunComparison | null> => {
+    try {
+      const resp = await fetch(`${API_URL}/runs/${seed}`)
+      if (!resp.ok) return null
+      return (await resp.json()) as RunComparison
+    } catch {
+      return null
+    }
+  }, [])
+
   const clearToast = useCallback(() => {
     setState((prev) => ({ ...prev, toast: null }))
   }, [])
@@ -211,6 +292,8 @@ export function useGoldenRouteLive(caseType: CaseType) {
     ...state,
     API_URL,
     dispatchTestIncident,
+    triggerScenario,
+    fetchRun,
     refreshHospitals: () => fetchHospitals(caseType),
     clearToast,
   }
