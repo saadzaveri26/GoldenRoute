@@ -1,0 +1,26 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+
+# Node / Frontend
+node_modules/
+dist/
+.vite/
+
+# Impeccable runtime files (avoid blanket .impeccable/ ignore)
+.impeccable/config.local.json
+.impeccable/live/runtime/
+.impeccable/tmp/
+
+# OS / Editor
+.DS_Store
+Thumbs.db

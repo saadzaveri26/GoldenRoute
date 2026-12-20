@@ -1,0 +1,49 @@
+# GoldenRoute Progress
+
+## Current Status
+- M1 (Data) complete. Ready to start M2 (Readiness Engine) when instructed.
+
+## Milestones
+
+### M1: Data
+- [x] Real hospital list (OSM / BMC) in `app_build/.data`
+- [x] Simulated bed and specialist feed to the documented schema
+- [x] Seeded generator
+
+### M2: Readiness Engine
+- [ ] Score, confidence band, expected time to care
+- [ ] Primary and backup selection
+- [ ] Unit tests for readiness maths
+
+### M3: Routing
+- [ ] OSRM running locally
+- [ ] ETA with time-of-day and flood adjustment
+- [ ] Route cache
+
+### M4: Live Layer
+- [ ] WebSocket state stream
+- [ ] Ambulance simulation
+
+### M5: 3D Twin
+- [ ] Map, hospital towers, ambulance trails, flood zones
+
+### M6: Scenario Panel & Compare Mode
+- [ ] Scenario panel (flood, traffic, hospital failure, reset)
+- [ ] Compare mode (nearest vs readiness)
+
+### M7: Pre-Alert & Resilience
+- [ ] Pre-alert card
+- [ ] Privacy fields (DPDP-aligned minimal payload)
+- [ ] Offline snapshot indicator
+
+### M8: Demo Mode & Polish
+- [ ] Demo mode with a scripted scenario
+- [ ] Recorded runs for the numbers (`app_build/.data/runs/`)
+- [ ] Final polish and audit
+
+## Changelog
+- Initialized `production_artifacts/tech_stack.md` and `progress.md`.
+- Scaffolded `app_build/backend` (FastAPI `/health`) and `app_build/frontend` (Vite + React + TS + Tailwind + full-screen MapLibre Mumbai map), plus `.env.example` and `.gitignore`.
+- Verified both apps start and respond (`200 OK`); `npm run build` passes.
+- Completed `/impeccable init` and wrote `PRODUCT.md` with recommended defaults.
+- M1: Added `schemas.py`, `docs/schema.md`, 24 real Mumbai hospitals, deterministic seeded generator, `app_build/.data/hospitals.json`, and 4 passing unit tests. Next: M2 (Readiness Engine).
