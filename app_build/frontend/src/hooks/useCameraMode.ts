@@ -115,10 +115,40 @@ export function useCameraMode(activeAmbulance: ActiveAmbulance | null) {
   useEffect(() => {
     if (mode !== 'follow' || !activeAmbulance) return
 
+    // If we just entered Follow mode or ambulance just appeared, snap initial smoothed target
+    // and trigger a smooth flyTo before starting per-frame tracking.
+    const initialHeading = activeAmbulance.heading_deg ?? 0
+    const initialAhead = offsetLookAhead(
+      activeAmbulance.position.lat,
+      activeAmbulance.position.lon,
+      initialHeading,
+      reducedMotion ? 80 : 150,
+    )
+    smoothedRef.current = {
+      lat: initialAhead.lat,
+      lon: initialAhead.lon,
+      bearing: initialHeading,
+    }
+    setViewState({
+      latitude: initialAhead.lat,
+      longitude: initialAhead.lon,
+      zoom: 16.2,
+      pitch: reducedMotion ? 45 : 60,
+      bearing: initialHeading,
+      transitionDuration: flyDuration,
+    })
+
     let rafId = 0
     let lastTs = performance.now()
+    const startTs = lastTs
 
     const tick = (now: number) => {
+      // Wait for flyTo transition to settle before jumpTo tracking
+      if (now - startTs < flyDuration) {
+        lastTs = now
+        rafId = requestAnimationFrame(tick)
+        return
+      }
       const dt = Math.min(0.1, (now - lastTs) / 1000)
       lastTs = now
       const alpha = 1 - Math.exp(-dt * (reducedMotion ? 8.0 : 4.5))
@@ -142,7 +172,7 @@ export function useCameraMode(activeAmbulance: ActiveAmbulance | null) {
       setViewState({
         latitude: smoothedRef.current.lat,
         longitude: smoothedRef.current.lon,
-        zoom: 16.8,
+        zoom: 16.2,
         pitch: reducedMotion ? 45 : 60,
         bearing: smoothedRef.current.bearing,
         transitionDuration: 0,
@@ -153,7 +183,7 @@ export function useCameraMode(activeAmbulance: ActiveAmbulance | null) {
 
     rafId = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(rafId)
-  }, [mode, activeAmbulance, reducedMotion])
+  }, [mode, activeAmbulance, reducedMotion, flyDuration])
 
   // Keyboard shortcuts: F = Follow, O = Overview
   useEffect(() => {

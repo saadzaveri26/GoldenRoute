@@ -283,7 +283,9 @@ export function MumbaiTwinMap({
         id: 'no-feed-outlines',
         data: hospitals.filter((h) => h.hospital.feed === 'none'),
         getPosition: (d) => [d.hospital.location.lon, d.hospital.location.lat, zOffset + 5],
-        getRadius: 320,
+        getRadius: 280,
+        radiusMinPixels: 6,
+        radiusMaxPixels: 26,
         stroked: true,
         filled: false,
         lineWidthMinPixels: 2,
@@ -336,7 +338,9 @@ export function MumbaiTwinMap({
           d.decision_point!.location.lat,
           zOffset + 10,
         ],
-        getRadius: 150,
+        getRadius: 18,
+        radiusMinPixels: 6,
+        radiusMaxPixels: 13,
         filled: true,
         stroked: true,
         lineWidthMinPixels: 2,
@@ -347,7 +351,9 @@ export function MumbaiTwinMap({
         id: 'ambulance-markers',
         data: ambulances,
         getPosition: (d) => [d.position.lon, d.position.lat, zOffset + 14],
-        getRadius: 165,
+        getRadius: 24,
+        radiusMinPixels: 8,
+        radiusMaxPixels: 16,
         filled: true,
         stroked: true,
         lineWidthMinPixels: 2.5,
@@ -390,9 +396,14 @@ export function MumbaiTwinMap({
     map.addControl(new maplibregl.NavigationControl(), 'bottom-right')
     map.addControl(overlay)
 
-    map.on('dragstart', () => onUserDrag())
-    map.on('wheel', () => onUserDrag())
-    map.on('moveend', () => {
+    map.on('dragstart', (e) => {
+      if (e.originalEvent) onUserDrag()
+    })
+    map.on('wheel', (e) => {
+      if (e.originalEvent) onUserDrag()
+    })
+    map.on('moveend', (e) => {
+      if (!e.originalEvent) return
       const c = map.getCenter()
       onViewStateChange({
         longitude: c.lng,

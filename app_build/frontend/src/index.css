@@ -9,3 +9,8 @@ body,
   margin: 0;
   padding: 0;
 }
+
+/* Dark control-room treatment for MapLibre base tiles only (deck.gl overlay stays true-color) */
+.maplibregl-canvas {
+  filter: invert(92%) hue-rotate(180deg) brightness(86%) contrast(92%);
+}
