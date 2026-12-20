@@ -1,7 +1,7 @@
 # GoldenRoute Progress
 
 ## Current Status
-- M7 (Pre-Alert & Resilience) complete. Ready for M8 (Demo Mode & Polish) when instructed.
+- All milestones M1–M8 complete and verified. Ready for Singularity 2.0 demo.
 
 ## Milestones
 
@@ -37,9 +37,9 @@
 - [x] Offline snapshot indicator
 
 ### M8: Demo Mode & Polish
-- [ ] Demo mode with a scripted scenario
-- [ ] Recorded runs for the numbers (`app_build/.data/runs/`)
-- [ ] Final polish and audit
+- [x] Demo mode with a scripted scenario
+- [x] Recorded runs for the numbers (`app_build/.data/runs/`)
+- [x] Final polish and audit
 
 ## Changelog
 - Initialized `production_artifacts/tech_stack.md` and `progress.md`.
@@ -53,3 +53,4 @@
 - M5: Added deck.gl 3D twin (`MumbaiTwinMap.tsx` with `ColumnLayer` readiness towers + confidence caps, `no-feed` rings, `PathLayer` primary/backup routes, decision-point & ambulance markers, `PolygonLayer` flood/traffic zones, WebGL 2D fallback), `HospitalDetailPanel.tsx`, `TwinLegend.tsx`, `useGoldenRouteLive.ts` + `snapshotCache.ts`; `npm run build` passes. Next: M6 (Scenario Panel & Compare Mode).
 - M6: Added `ScenarioPanel.tsx` (flood, traffic, hospital failure, reset), `ComparePanel.tsx` (`GET /runs/{seed}` labelled `Simulation, seed 42`), recorded `app_build/.data/runs/42.json`; `npm run build` passes. Next: M7 (Pre-Alert & Resilience).
 - M7: Added `PreAlertCard.tsx` (minimal DPDP-aligned fields, live ETA countdown, department acknowledgment checklist, readiness bar) and snapshot timestamp indicator in `TwinLegend.tsx`; `npm run build` passes. Next: M8 (Demo Mode & Polish).
+- M8: Added offline-capable scripted Demo Mode (`demoScript.ts`, `DemoBar.tsx`, `Space`/`ArrowRight` shortcuts), `production_artifacts/README.md`, and verified all 20 backend tests, frontend build, and both live servers.

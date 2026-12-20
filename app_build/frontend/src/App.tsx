@@ -1,13 +1,24 @@
-import { useState } from 'react'
-import { Activity, Ambulance, BellRing, GitCompare } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { Activity, Ambulance, BellRing, GitCompare, PlayCircle } from 'lucide-react'
 import { ComparePanel } from './components/ComparePanel'
+import { DemoBar } from './components/DemoBar'
 import { HospitalDetailPanel } from './components/HospitalDetailPanel'
 import { MumbaiTwinMap } from './components/MumbaiTwinMap'
 import { PreAlertCard } from './components/PreAlertCard'
 import { ScenarioPanel } from './components/ScenarioPanel'
 import { TwinLegend } from './components/TwinLegend'
+import {
+  DEMO_SCRIPT,
+  OFFLINE_DEMO_HOSPITALS,
+  OFFLINE_RUN_42,
+} from './data/demoScript'
 import { type RunComparison, useGoldenRouteLive } from './hooks/useGoldenRouteLive'
-import type { CaseType, RankedHospital } from './types/goldenroute'
+import type {
+  ActiveAmbulance,
+  CaseType,
+  PreAlertPayload,
+  RankedHospital,
+} from './types/goldenroute'
 
 const CASE_TYPES: { value: CaseType; label: string }[] = [
   { value: 'stroke', label: 'Stroke' },
@@ -21,15 +32,165 @@ export function App() {
   const [selectedHospital, setSelectedHospital] = useState<RankedHospital | null>(null)
   const [compareRun, setCompareRun] = useState<RunComparison | null>(null)
   const [showPreAlert, setShowPreAlert] = useState(true)
+
+  // Demo mode state (works online or offline from recorded seed 42)
+  const [demoActive, setDemoActive] = useState(false)
+  const [demoPaused, setDemoPaused] = useState(false)
+  const [demoStep, setDemoStep] = useState(0)
+  const [offlineHospitals, setOfflineHospitals] = useState<RankedHospital[] | null>(null)
+  const [offlineAmbulance, setOfflineAmbulance] = useState<ActiveAmbulance | null>(null)
+  const [offlineFloods, setOfflineFloods] = useState<string[]>([])
+  const [offlinePreAlert, setOfflinePreAlert] = useState<PreAlertPayload | null>(null)
+
   const live = useGoldenRouteLive(caseType)
 
-  const activeAmb = live.ambulances[0] ?? null
-  const primaryId = activeAmb?.primary ?? live.hospitals[0]?.hospital.hospital_id ?? null
-  const backupId = activeAmb?.backup ?? live.hospitals[1]?.hospital.hospital_id ?? null
-  const topHospital = live.hospitals[0] ?? null
+  const hospitals = offlineHospitals ?? live.hospitals
+  const ambulances = offlineAmbulance ? [offlineAmbulance] : live.ambulances
+  const activeFloods = offlineHospitals ? offlineFloods : live.activeFloods
+  const activePreAlert = offlinePreAlert ?? live.latestPreAlert
+
+  const activeAmb = ambulances[0] ?? null
+  const primaryId = activeAmb?.primary ?? hospitals[0]?.hospital.hospital_id ?? null
+  const backupId = activeAmb?.backup ?? hospitals[1]?.hospital.hospital_id ?? null
+  const topHospital = hospitals[0] ?? null
   const primaryHospitalName =
-    live.hospitals.find((h) => h.hospital.hospital_id === primaryId)?.hospital.name ??
+    hospitals.find((h) => h.hospital.hospital_id === primaryId)?.hospital.name ??
     'Receiving Hospital'
+
+  const runDemoStep = useCallback(
+    async (stepIdx: number) => {
+      const step = DEMO_SCRIPT[stepIdx]
+      if (!step) return
+
+      const backendOnline = live.freshness === 'live'
+      if (backendOnline) {
+        if (step.action === 'incident') {
+          await live.triggerScenario('reset', { seed: 42 })
+          await live.dispatchTestIncident()
+          setCompareRun(null)
+        } else if (step.action === 'flood') {
+          await live.triggerScenario('flood', { zone_id: 'hindmata' })
+        } else if (step.action === 'hospital_failure') {
+          await live.triggerScenario('hospital_failure', {})
+        } else if (step.action === 'compare') {
+          const run = await live.fetchRun(42)
+          setCompareRun(run ?? OFFLINE_RUN_42)
+        }
+        return
+      }
+
+      // Offline demo fallback using recorded seed 42 data
+      setOfflineHospitals(OFFLINE_DEMO_HOSPITALS)
+      if (step.action === 'incident') {
+        setOfflineFloods([])
+        setCompareRun(null)
+        setOfflineAmbulance({
+          ambulance_id: 'amb-001',
+          case_type: 'stroke',
+          severity: 'critical',
+          position: { lat: 19.0176, lon: 72.8562 },
+          primary: 'hosp_hinduja_mahim',
+          backup: 'hosp_lilavati_bandra',
+          primary_route: [
+            [72.8562, 19.0176],
+            [72.8475, 19.0255],
+            [72.8387, 19.0335],
+          ],
+          backup_route: [
+            [72.8562, 19.0176],
+            [72.842, 19.034],
+            [72.8286, 19.051],
+          ],
+          eta_minutes: 13,
+        })
+        setOfflinePreAlert({
+          case_type: 'stroke',
+          severity: 'critical',
+          vitals_summary: 'BP 92/60, SpO2 91%, HR 114',
+          eta: 13,
+          ambulance_id: 'amb-001',
+        })
+      } else if (step.action === 'flood') {
+        setOfflineFloods(['hindmata'])
+      } else if (step.action === 'hospital_failure') {
+        setOfflineAmbulance((prev) =>
+          prev
+            ? {
+                ...prev,
+                primary: 'hosp_lilavati_bandra',
+                backup: 'hosp_kem_parel',
+                primary_route: prev.backup_route,
+                eta_minutes: 16.5,
+              }
+            : null,
+        )
+        setOfflinePreAlert({
+          case_type: 'stroke',
+          severity: 'critical',
+          vitals_summary: 'BP 92/60, SpO2 91%, HR 114',
+          eta: 16.5,
+          ambulance_id: 'amb-001',
+        })
+      } else if (step.action === 'compare') {
+        setCompareRun(OFFLINE_RUN_42)
+      }
+    },
+    [live],
+  )
+
+  const startDemo = () => {
+    setCaseType('stroke')
+    setDemoActive(true)
+    setDemoPaused(false)
+    setDemoStep(0)
+    setShowPreAlert(true)
+    void runDemoStep(0)
+  }
+
+  const stopDemo = () => {
+    setDemoActive(false)
+    setDemoPaused(false)
+    setDemoStep(0)
+    setOfflineHospitals(null)
+    setOfflineAmbulance(null)
+    setOfflineFloods([])
+    setOfflinePreAlert(null)
+    setCompareRun(null)
+  }
+
+  const stepForward = useCallback(() => {
+    setDemoStep((prev) => {
+      const next = (prev + 1) % DEMO_SCRIPT.length
+      void runDemoStep(next)
+      return next
+    })
+  }, [runDemoStep])
+
+  // Auto-advance demo every 4.5s when unpaused
+  useEffect(() => {
+    if (!demoActive || demoPaused) return
+    const timer = window.setInterval(() => {
+      stepForward()
+    }, 4500)
+    return () => window.clearInterval(timer)
+  }, [demoActive, demoPaused, stepForward])
+
+  // Keyboard shortcuts: Space (pause/resume), ArrowRight (step)
+  useEffect(() => {
+    if (!demoActive) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        e.preventDefault()
+        setDemoPaused((p) => !p)
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault()
+        setDemoPaused(true)
+        stepForward()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [demoActive, stepForward])
 
   const toggleCompare = async () => {
     if (compareRun) {
@@ -37,15 +198,15 @@ export function App() {
       return
     }
     const run = await live.fetchRun(42)
-    if (run) setCompareRun(run)
+    setCompareRun(run ?? OFFLINE_RUN_42)
   }
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-slate-950 text-slate-100">
       <MumbaiTwinMap
-        hospitals={live.hospitals}
-        ambulances={live.ambulances}
-        activeFloods={live.activeFloods}
+        hospitals={hospitals}
+        ambulances={ambulances}
+        activeFloods={activeFloods}
         activeTraffic={live.activeTraffic}
         selectedHospitalId={selectedHospital?.hospital.hospital_id ?? null}
         primaryHospitalId={primaryId}
@@ -61,7 +222,7 @@ export function App() {
               GoldenRoute Mumbai
             </h1>
             <p className="text-[11px] text-slate-400">
-              Advisory readiness ranking · {live.hospitals.length} hospitals
+              Advisory readiness ranking · {hospitals.length} hospitals
             </p>
           </div>
         </div>
@@ -94,6 +255,19 @@ export function App() {
 
           <button
             type="button"
+            onClick={() => (demoActive ? stopDemo() : startDemo())}
+            className={`flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium ${
+              demoActive
+                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                : 'border-slate-700 bg-slate-950 text-slate-200 hover:border-emerald-400'
+            }`}
+          >
+            <PlayCircle className="h-3.5 w-3.5" />
+            {demoActive ? 'Demo Active' : 'Demo Mode'}
+          </button>
+
+          <button
+            type="button"
             onClick={() => void toggleCompare()}
             className={`flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium ${
               compareRun
@@ -105,7 +279,7 @@ export function App() {
             Compare Mode
           </button>
 
-          {live.latestPreAlert && (
+          {activePreAlert && (
             <button
               type="button"
               onClick={() => setShowPreAlert((v) => !v)}
@@ -141,7 +315,7 @@ export function App() {
         )}
 
         <ScenarioPanel
-          activeFloods={live.activeFloods}
+          activeFloods={activeFloods}
           activeTraffic={live.activeTraffic}
           primaryHospitalId={primaryId}
           onTrigger={(type, params) => void live.triggerScenario(type, params)}
@@ -163,9 +337,9 @@ export function App() {
 
       {/* Right stack: Pre-Alert, Compare Mode, or Selected Hospital Panel */}
       <div className="pointer-events-none absolute right-4 top-20 z-10 flex max-h-[calc(100vh-6rem)] flex-col gap-2.5 overflow-y-auto">
-        {showPreAlert && live.latestPreAlert && (
+        {showPreAlert && activePreAlert && (
           <PreAlertCard
-            preAlert={live.latestPreAlert}
+            preAlert={activePreAlert}
             hospitalName={primaryHospitalName}
             onClose={() => setShowPreAlert(false)}
           />
@@ -183,9 +357,17 @@ export function App() {
         )}
       </div>
 
-      {/* Persistent bottom-left legend */}
-      <footer className="pointer-events-none absolute bottom-4 left-4 z-10">
+      {/* Bottom bar: Legend + Demo Mode controls */}
+      <footer className="pointer-events-none absolute inset-x-4 bottom-4 z-10 flex flex-wrap items-end justify-between gap-3">
         <TwinLegend freshness={live.freshness} snapshotSavedAt={live.snapshotSavedAt} />
+        <DemoBar
+          active={demoActive}
+          paused={demoPaused}
+          stepIndex={demoStep}
+          onTogglePause={() => setDemoPaused((p) => !p)}
+          onStep={stepForward}
+          onStop={stopDemo}
+        />
       </footer>
     </main>
   )
