@@ -1,0 +1,205 @@
+import os
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+import httpx
+
+from app.engine.ranking import haversine_km
+from app.routing.zones import (
+    MUMBAI_CORRIDORS,
+    MUMBAI_FLOOD_ZONES,
+    corridor_touches_route,
+    route_crosses_polygon,
+)
+from app.schemas import GeoLocation
+
+
+@dataclass(frozen=True)
+class RouteEstimate:
+    hospital_id: str
+    eta_low: float
+    eta_high: float
+    distance_km: float
+    coordinates: list[tuple[float, float]]  # (lon, lat)
+    source: str  # "real" (OSRM) or "simulated" (fallback estimator)
+    flood_affected: bool
+    traffic_corridors: list[str]
+    from_cache: bool = False
+
+
+def time_of_day_factor(now: datetime) -> float:
+    """Return Mumbai road-speed multiplier by IST hour of day."""
+    ist_hour = (now.hour + 5) % 24
+    if 8 <= ist_hour <= 11 or 17 <= ist_hour <= 21:
+        return 1.38  # Morning and evening peak
+    if 12 <= ist_hour <= 16:
+        return 1.15  # Midday traffic
+    return 0.92  # Late night / early morning
+
+
+def _time_bucket(now: datetime) -> str:
+    """15-minute bucket key for ETA cache."""
+    minute_bucket = (now.minute // 15) * 15
+    return f"{now.strftime('%Y-%m-%dT%H')}:{minute_bucket:02d}"
+
+
+class RoutingService:
+    """
+    OSRM routing client with deterministic fallback, time-of-day and flood-zone
+    adjustments, and in-memory ETA cache.
+    """
+
+    def __init__(
+        self,
+        osrm_url: str | None = None,
+        timeout_seconds: float = 1.5,
+    ) -> None:
+        self.osrm_url = (osrm_url or os.getenv("OSRM_URL", "http://localhost:5000")).rstrip("/")
+        self.timeout_seconds = timeout_seconds
+        self._cache: dict[tuple[Any, ...], RouteEstimate] = {}
+
+    def clear_cache(self) -> None:
+        self._cache.clear()
+
+    def _query_osrm(
+        self,
+        origin: GeoLocation,
+        dest: GeoLocation,
+    ) -> tuple[float, float, list[tuple[float, float]]] | None:
+        """
+        Query local OSRM /route/v1/driving. Returns (base_minutes, distance_km, coords)
+        or None if OSRM is unavailable.
+        """
+        url = (
+            f"{self.osrm_url}/route/v1/driving/"
+            f"{origin.lon},{origin.lat};{dest.lon},{dest.lat}"
+        )
+        try:
+            resp = httpx.get(
+                url,
+                params={"overview": "full", "geometries": "geojson"},
+                timeout=self.timeout_seconds,
+            )
+            if resp.status_code != 200:
+                return None
+            data = resp.json()
+            routes = data.get("routes") or []
+            if not routes:
+                return None
+            best = routes[0]
+            duration_min = float(best["duration"]) / 60.0
+            distance_km = float(best["distance"]) / 1000.0
+            raw_coords = best.get("geometry", {}).get("coordinates") or []
+            coords = [(float(c[0]), float(c[1])) for c in raw_coords]
+            if not coords:
+                coords = [(origin.lon, origin.lat), (dest.lon, dest.lat)]
+            return (max(1.0, duration_min), max(0.2, distance_km), coords)
+        except Exception:
+            return None
+
+    def _fallback_route(
+        self,
+        origin: GeoLocation,
+        dest: GeoLocation,
+    ) -> tuple[float, float, list[tuple[float, float]]]:
+        """
+        Deterministic road-distance/time fallback when local OSRM is offline.
+        Applies a 1.32x urban road circuity factor over great-circle distance.
+        """
+        straight_km = haversine_km(origin, dest)
+        road_km = max(0.3, straight_km * 1.32)
+        base_speed_kmh = 26.0
+        base_minutes = max(2.0, (road_km / base_speed_kmh) * 60.0)
+        # 5-point interpolated polyline so polygon intersection checks work accurately
+        coords = [
+            (
+                round(origin.lon + (dest.lon - origin.lon) * (i / 4.0), 6),
+                round(origin.lat + (dest.lat - origin.lat) * (i / 4.0), 6),
+            )
+            for i in range(5)
+        ]
+        return (base_minutes, road_km, coords)
+
+    def get_eta(
+        self,
+        origin: GeoLocation,
+        dest_id: str,
+        dest: GeoLocation,
+        now: datetime,
+        active_floods: set[str] | None = None,
+        active_traffic_corridors: set[str] | None = None,
+    ) -> RouteEstimate:
+        """
+        Compute ETA range (eta_low, eta_high) with time-of-day, flood-zone, and
+        corridor traffic adjustments. Uses cache when inputs match.
+        """
+        floods = frozenset(active_floods or ())
+        traffic = frozenset(active_traffic_corridors or ())
+        cache_key = (
+            round(origin.lat, 3),
+            round(origin.lon, 3),
+            dest_id,
+            _time_bucket(now),
+            floods,
+            traffic,
+        )
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return RouteEstimate(
+                hospital_id=cached.hospital_id,
+                eta_low=cached.eta_low,
+                eta_high=cached.eta_high,
+                distance_km=cached.distance_km,
+                coordinates=cached.coordinates,
+                source=cached.source,
+                flood_affected=cached.flood_affected,
+                traffic_corridors=cached.traffic_corridors,
+                from_cache=True,
+            )
+
+        osrm_res = self._query_osrm(origin, dest)
+        if osrm_res is not None:
+            base_minutes, distance_km, coords = osrm_res
+            route_source = "real"
+        else:
+            base_minutes, distance_km, coords = self._fallback_route(origin, dest)
+            route_source = "simulated"
+
+        tod_factor = time_of_day_factor(now)
+        adjusted_mid = base_minutes * tod_factor
+
+        # Active corridor traffic scenario penalties
+        hit_corridors: list[str] = []
+        for cid in sorted(traffic):
+            corridor = MUMBAI_CORRIDORS.get(cid)
+            if corridor and corridor_touches_route(coords, corridor):
+                adjusted_mid *= corridor.peak_multiplier
+                hit_corridors.append(cid)
+
+        # Active flood zone polygon penalties
+        flood_affected = False
+        for fid in sorted(floods):
+            zone = MUMBAI_FLOOD_ZONES.get(fid)
+            if zone and route_crosses_polygon(coords, zone.polygon):
+                adjusted_mid = adjusted_mid * zone.penalty_multiplier + zone.extra_minutes
+                flood_affected = True
+
+        # Wider uncertainty band when flood-affected or using simulated fallback
+        spread = 0.24 if flood_affected else (0.14 if route_source == "real" else 0.18)
+        eta_low = round(max(1.5, adjusted_mid * (1.0 - spread)), 2)
+        eta_high = round(max(eta_low + 1.0, adjusted_mid * (1.0 + spread)), 2)
+
+        result = RouteEstimate(
+            hospital_id=dest_id,
+            eta_low=eta_low,
+            eta_high=eta_high,
+            distance_km=round(distance_km, 2),
+            coordinates=coords,
+            source=route_source,
+            flood_affected=flood_affected,
+            traffic_corridors=hit_corridors,
+            from_cache=False,
+        )
+        self._cache[cache_key] = result
+        return result

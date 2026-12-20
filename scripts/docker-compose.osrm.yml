@@ -1,0 +1,10 @@
+services:
+  osrm-mumbai:
+    image: ghcr.io/project-osrm/osrm-backend:latest
+    container_name: goldenroute-osrm
+    ports:
+      - "5000:5000"
+    volumes:
+      - ../app_build/.data/osrm:/data
+    command: osrm-routed --algorithm mld /data/mumbai-latest.osrm
+    restart: unless-stopped
