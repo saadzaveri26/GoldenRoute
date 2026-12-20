@@ -1,11 +1,44 @@
+import asyncio
 import os
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.rest import rest_router
+from app.api.ws import ws_manager, ws_router
+from app.sim.state import SimulationManager
+
+
+async def _sim_loop(app: FastAPI) -> None:
+    while True:
+        await asyncio.sleep(2.0)
+        sim: SimulationManager = app.state.sim
+        if sim.ambulances:
+            events = sim.tick()
+            for event in events:
+                await ws_manager.broadcast(event)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.sim = SimulationManager(seed=42)
+    task = asyncio.create_task(_sim_loop(app))
+    try:
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
 
 app = FastAPI(
     title="GoldenRoute API",
     description="Decision-support backend for Mumbai golden-hour ambulance routing and hospital pre-alert.",
-    version="0.1.0",
+    version="0.2.0",
+    lifespan=lifespan,
 )
 
 cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
@@ -17,6 +50,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(rest_router)
+app.include_router(ws_router)
 
 
 @app.get("/health")

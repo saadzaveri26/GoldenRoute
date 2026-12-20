@@ -1,7 +1,7 @@
 # GoldenRoute Progress
 
 ## Current Status
-- M3 (Routing) complete. Ready for M4 (Live Layer) when instructed.
+- M4 (Live Layer) complete. Ready for M5 (3D Twin) when instructed.
 
 ## Milestones
 
@@ -21,8 +21,8 @@
 - [x] Route cache
 
 ### M4: Live Layer
-- [ ] WebSocket state stream
-- [ ] Ambulance simulation
+- [x] WebSocket state stream
+- [x] Ambulance simulation
 
 ### M5: 3D Twin
 - [ ] Map, hospital towers, ambulance trails, flood zones
@@ -49,3 +49,4 @@
 - M1: Added `schemas.py`, `docs/schema.md`, 24 real Mumbai hospitals, deterministic seeded generator, `app_build/.data/hospitals.json`, and 4 passing unit tests. Next: M2 (Readiness Engine).
 - M2: Added `engine/config.py`, `engine/readiness.py`, `engine/ranking.py`, `engine/backup.py`, and 6 passing readiness unit tests (10/10 total). Next: M3 (Routing).
 - M3: Added `routing/zones.py`, `routing/client.py` (OSRM + deterministic fallback, time-of-day/flood/traffic adjustments, ETA cache), `scripts/docker-compose.osrm.yml`, `docs/osrm_setup.md`, and 5 passing routing tests (15/15 total). Next: M4 (Live Layer).
+- M4: Added `SimulationManager` (`sim/state.py`), REST routes (`GET /hospitals`, `POST /incident`, `POST /scenario`, `GET /snapshot`, `GET /runs/{seed}`), WebSocket `/ws`, strict `PreAlertPayload`, and 5 passing live-layer tests (20/20 total). Next: M5 (3D Twin).
