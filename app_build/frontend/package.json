@@ -10,8 +10,10 @@
   },
   "dependencies": {
     "@deck.gl/core": "^9.4.2",
+    "@deck.gl/geo-layers": "^9.4.2",
     "@deck.gl/layers": "^9.4.2",
     "@deck.gl/mapbox": "^9.4.2",
+    "@loaders.gl/3d-tiles": "^4.5.5",
     "lucide-react": "^1.94.0",
     "maplibre-gl": "^5.1.0",
     "react": "^19.0.0",

@@ -3,10 +3,19 @@ export type FeedStatus = 'live' | 'manual' | 'none'
 export type CaseType = 'stroke' | 'cardiac' | 'trauma' | 'obstetric'
 export type Severity = 'critical' | 'urgent' | 'moderate'
 export type FreshnessState = 'live' | 'cached' | 'estimated'
+export type CameraMode = 'overview' | 'follow' | 'free-fly'
 
 export interface GeoLocation {
   lat: number
   lon: number
+}
+
+export interface NextStep {
+  instruction: string
+  street: string
+  distance_m: number
+  maneuver_type: string
+  bearing_after: number
 }
 
 export interface HospitalState {
@@ -81,7 +90,24 @@ export interface ActiveAmbulance {
   primary_route: [number, number][]
   backup_route: [number, number][]
   eta_minutes: number
+  eta_low?: number
+  eta_high?: number
+  heading_deg?: number
+  remaining_distance_m?: number
+  next_step?: NextStep | null
   decision_point?: DecisionPoint | null
+}
+
+export interface RerouteEvent {
+  ambulance_id: string
+  old_primary: string
+  new_primary: string
+  new_hospital_name: string
+  old_route_geometry: [number, number][]
+  new_route_geometry: [number, number][]
+  decision_point: DecisionPoint | null
+  reason: string
+  started_at: number
 }
 
 export interface PreAlertPayload {
@@ -102,6 +128,11 @@ export interface IncidentResponse {
   decision_point: DecisionPoint | null
   primary_route: [number, number][]
   backup_route: [number, number][]
+  next_step?: NextStep | null
+  heading_deg?: number
+  remaining_distance_m?: number
+  eta_low?: number
+  eta_high?: number
   ranked_hospitals: RankedHospital[]
   pre_alert: PreAlertPayload
 }

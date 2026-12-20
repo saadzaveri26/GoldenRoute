@@ -8,6 +8,7 @@ from typing import Any
 from app.engine.backup import select_primary_and_backup
 from app.engine.ranking import RankedHospital, rank_hospitals
 from app.routing.client import RouteEstimate, RoutingService
+from app.routing.instructions import compute_bearing_deg
 from app.routing.zones import MUMBAI_CORRIDORS, MUMBAI_FLOOD_ZONES
 from app.schemas import (
     CaseType,
@@ -16,6 +17,7 @@ from app.schemas import (
     HospitalState,
     IncidentRequest,
     IncidentResponse,
+    NextStepDTO,
     PreAlertPayload,
     RankedHospitalDTO,
     RequirementReadinessDTO,
@@ -39,15 +41,38 @@ class ActiveAmbulance:
     route_index: int = 0
     primary_route: list[tuple[float, float]] = field(default_factory=list)
     backup_route: list[tuple[float, float]] = field(default_factory=list)
+    steps: list[NextStepDTO] = field(default_factory=list)
     primary_hospital_id: str = ""
     backup_hospital_id: str | None = None
     eta_minutes: float = 0.0
+    eta_low: float = 0.0
+    eta_high: float = 0.0
+    total_distance_m: float = 0.0
+    remaining_distance_m: float = 0.0
+    heading_deg: float = 0.0
     speed_kmh: float = 32.0
     decision_point: DecisionPointDTO | None = None
 
 
 def _iso_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _heading_at_index(coords: list[tuple[float, float]], idx: int) -> float:
+    if len(coords) < 2:
+        return 0.0
+    i0 = min(idx, len(coords) - 2)
+    return compute_bearing_deg(coords[i0][0], coords[i0][1], coords[i0 + 1][0], coords[i0 + 1][1])
+
+
+def _step_for_progress(steps: list[NextStepDTO], route_index: int, route_len: int) -> NextStepDTO | None:
+    if not steps:
+        return None
+    if route_len <= 1:
+        return steps[0]
+    frac = min(1.0, max(0.0, route_index / (route_len - 1)))
+    step_idx = min(len(steps) - 1, int(frac * len(steps)))
+    return steps[step_idx]
 
 
 def _to_ranked_dto(item: RankedHospital, route: RouteEstimate) -> RankedHospitalDTO:
@@ -139,6 +164,34 @@ class SimulationManager:
         ranked, routes = self._evaluate_for_origin(ref_origin, case_type)
         return [_to_ranked_dto(item, routes[item.hospital.hospital_id]) for item in ranked]
 
+    def _build_position_event(
+        self,
+        amb: ActiveAmbulance,
+        now_iso: str,
+        include_route_geometry: bool,
+    ) -> dict[str, Any]:
+        next_step = _step_for_progress(amb.steps, amb.route_index, len(amb.primary_route))
+        event: dict[str, Any] = {
+            "type": "ambulance_position",
+            "server_time": now_iso,
+            "ambulance_id": amb.ambulance_id,
+            "position": amb.position.model_dump(),
+            "speed": amb.speed_kmh,
+            "primary": amb.primary_hospital_id,
+            "backup": amb.backup_hospital_id,
+            "eta_minutes": amb.eta_minutes,
+            "eta_low": amb.eta_low,
+            "eta_high": amb.eta_high,
+            "heading_deg": amb.heading_deg,
+            "remaining_distance_m": amb.remaining_distance_m,
+            "next_step": next_step.model_dump() if next_step else None,
+        }
+        if include_route_geometry:
+            event["route_geometry"] = amb.primary_route
+            event["current_route"] = amb.primary_route
+            event["backup_route"] = amb.backup_route
+        return event
+
     def create_incident(self, req: IncidentRequest) -> tuple[IncidentResponse, list[dict[str, Any]]]:
         self._ambulance_seq += 1
         amb_id = f"amb-{self._ambulance_seq:03d}"
@@ -148,8 +201,11 @@ class SimulationManager:
 
         primary_id = selection.primary.hospital.hospital_id
         backup_id = selection.backup.hospital.hospital_id if selection.backup else None
-        primary_route = routes[primary_id].coordinates
+        primary_est = routes[primary_id]
+        primary_route = primary_est.coordinates
         backup_route = routes[backup_id].coordinates if backup_id else []
+        total_dist_m = round(primary_est.distance_km * 1000.0, 1)
+        heading = _heading_at_index(primary_route, 0)
 
         dp_dto = (
             DecisionPointDTO(
@@ -171,9 +227,15 @@ class SimulationManager:
             route_index=0,
             primary_route=primary_route,
             backup_route=backup_route,
+            steps=primary_est.steps,
             primary_hospital_id=primary_id,
             backup_hospital_id=backup_id,
             eta_minutes=selection.primary.eta_mid,
+            eta_low=selection.primary.eta_low,
+            eta_high=selection.primary.eta_high,
+            total_distance_m=total_dist_m,
+            remaining_distance_m=total_dist_m,
+            heading_deg=heading,
             decision_point=dp_dto,
         )
         self.ambulances[amb_id] = amb
@@ -186,6 +248,7 @@ class SimulationManager:
             eta=round(selection.primary.eta_mid, 1),
             ambulance_id=amb_id,
         )
+        first_step = _step_for_progress(amb.steps, 0, len(primary_route))
 
         response = IncidentResponse(
             ambulance_id=amb_id,
@@ -200,6 +263,11 @@ class SimulationManager:
             decision_point=dp_dto,
             primary_route=primary_route,
             backup_route=backup_route,
+            next_step=first_step,
+            heading_deg=heading,
+            remaining_distance_m=total_dist_m,
+            eta_low=selection.primary.eta_low,
+            eta_high=selection.primary.eta_high,
             ranked_hospitals=[
                 _to_ranked_dto(item, routes[item.hospital.hospital_id]) for item in ranked
             ],
@@ -208,18 +276,7 @@ class SimulationManager:
 
         now_iso = _iso_now()
         events: list[dict[str, Any]] = [
-            {
-                "type": "ambulance_position",
-                "server_time": now_iso,
-                "ambulance_id": amb_id,
-                "position": amb.position.model_dump(),
-                "speed": amb.speed_kmh,
-                "current_route": amb.primary_route,
-                "backup_route": amb.backup_route,
-                "primary": primary_id,
-                "backup": backup_id,
-                "eta_minutes": amb.eta_minutes,
-            },
+            self._build_position_event(amb, now_iso, include_route_geometry=True),
             {
                 "type": "pre_alert",
                 "server_time": now_iso,
@@ -279,7 +336,6 @@ class SimulationManager:
         elif req.type == "hospital_failure":
             hospital_id = str(req.params.get("hospital_id", ""))
             if not hospital_id and self.ambulances:
-                # Default to first active ambulance's primary hospital for demo convenience
                 first_amb = next(iter(self.ambulances.values()))
                 hospital_id = first_amb.primary_hospital_id
             elif not hospital_id and self.hospitals:
@@ -317,7 +373,6 @@ class SimulationManager:
                     }
                 )
 
-        # Re-rank all active ambulances after scenario change
         events.extend(self._rerank_all_ambulances(reason=f"Scenario applied: {req.type}"))
         return events
 
@@ -333,12 +388,30 @@ class SimulationManager:
 
             if new_primary != amb.primary_hospital_id:
                 old_primary = amb.primary_hospital_id
+                old_route_geometry = list(amb.primary_route)
+                new_est = routes[new_primary]
+
                 amb.primary_hospital_id = new_primary
                 amb.backup_hospital_id = new_backup
-                amb.primary_route = routes[new_primary].coordinates
+                amb.primary_route = new_est.coordinates
                 amb.backup_route = routes[new_backup].coordinates if new_backup else []
+                amb.steps = new_est.steps
                 amb.route_index = 0
                 amb.eta_minutes = selection.primary.eta_mid
+                amb.eta_low = selection.primary.eta_low
+                amb.eta_high = selection.primary.eta_high
+                amb.total_distance_m = round(new_est.distance_km * 1000.0, 1)
+                amb.remaining_distance_m = amb.total_distance_m
+                amb.heading_deg = _heading_at_index(amb.primary_route, 0)
+                amb.decision_point = (
+                    DecisionPointDTO(
+                        location=selection.decision_point.location,
+                        progress=selection.decision_point.progress,
+                        note=selection.decision_point.note,
+                    )
+                    if selection.decision_point
+                    else None
+                )
 
                 events.append(
                     {
@@ -347,8 +420,14 @@ class SimulationManager:
                         "ambulance_id": amb.ambulance_id,
                         "old_primary": old_primary,
                         "new_primary": new_primary,
+                        "old_route_geometry": old_route_geometry,
+                        "new_route_geometry": amb.primary_route,
+                        "decision_point": amb.decision_point.model_dump() if amb.decision_point else None,
                         "reason": f"{reason}. Recommended switch to {selection.primary.hospital.name}.",
                     }
+                )
+                events.append(
+                    self._build_position_event(amb, now_iso, include_route_geometry=True)
                 )
 
                 pre_alert = PreAlertPayload(
@@ -380,27 +459,20 @@ class SimulationManager:
                 amb.route_index += 1
                 lon, lat = amb.primary_route[amb.route_index]
                 amb.position = GeoLocation(lat=lat, lon=lon)
+                amb.heading_deg = _heading_at_index(amb.primary_route, amb.route_index)
+
                 remaining_frac = max(
                     0.0,
                     (len(amb.primary_route) - 1 - amb.route_index)
                     / max(1, len(amb.primary_route) - 1),
                 )
                 amb.eta_minutes = round(max(1.0, amb.eta_minutes * remaining_frac), 2)
+                amb.eta_low = round(max(1.0, amb.eta_low * remaining_frac), 2)
+                amb.eta_high = round(max(amb.eta_low + 0.5, amb.eta_high * remaining_frac), 2)
+                amb.remaining_distance_m = round(amb.total_distance_m * remaining_frac, 1)
 
-            events.append(
-                {
-                    "type": "ambulance_position",
-                    "server_time": now_iso,
-                    "ambulance_id": amb.ambulance_id,
-                    "position": amb.position.model_dump(),
-                    "speed": amb.speed_kmh,
-                    "current_route": amb.primary_route,
-                    "backup_route": amb.backup_route,
-                    "primary": amb.primary_hospital_id,
-                    "backup": amb.backup_hospital_id,
-                    "eta_minutes": amb.eta_minutes,
-                }
-            )
+            # Routine tick omits route_geometry to avoid redundant payload on every tick
+            events.append(self._build_position_event(amb, now_iso, include_route_geometry=False))
 
         return events
 
@@ -424,6 +496,15 @@ class SimulationManager:
                     "primary_route": a.primary_route,
                     "backup_route": a.backup_route,
                     "eta_minutes": a.eta_minutes,
+                    "eta_low": a.eta_low,
+                    "eta_high": a.eta_high,
+                    "heading_deg": a.heading_deg,
+                    "remaining_distance_m": a.remaining_distance_m,
+                    "next_step": (
+                        s.model_dump()
+                        if (s := _step_for_progress(a.steps, a.route_index, len(a.primary_route)))
+                        else None
+                    ),
                 }
                 for a in self.ambulances.values()
             ],
@@ -446,7 +527,6 @@ class SimulationManager:
         if run_file.exists():
             return json.loads(run_file.read_text(encoding="utf-8"))
 
-        # Deterministic comparison run (nearest vs readiness-based) for the given seed
         rng = random.Random(seed)
         sim_hospitals = generate_hospital_states(seed=seed, at_time=DEFAULT_TIME)
         cases: list[CaseType] = ["stroke", "cardiac", "trauma", "obstetric"]

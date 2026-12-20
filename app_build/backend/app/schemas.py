@@ -109,6 +109,16 @@ class DecisionPointDTO(BaseModel):
     note: str
 
 
+class NextStepDTO(BaseModel):
+    """Turn-by-turn next maneuver instruction for navigation banner."""
+
+    instruction: str
+    street: str
+    distance_m: float = Field(..., ge=0.0)
+    maneuver_type: str
+    bearing_after: float = Field(..., ge=0.0, lt=360.0)
+
+
 class IncidentResponse(BaseModel):
     ambulance_id: str
     case_type: CaseType
@@ -119,6 +129,11 @@ class IncidentResponse(BaseModel):
     decision_point: DecisionPointDTO | None
     primary_route: list[tuple[float, float]]
     backup_route: list[tuple[float, float]]
+    next_step: NextStepDTO | None = None
+    heading_deg: float = 0.0
+    remaining_distance_m: float = 0.0
+    eta_low: float = 0.0
+    eta_high: float = 0.0
     ranked_hospitals: list[RankedHospitalDTO]
     pre_alert: PreAlertPayload
 

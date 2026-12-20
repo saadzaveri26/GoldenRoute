@@ -3,10 +3,13 @@ import { loadSnapshot, saveSnapshot } from '../lib/snapshotCache'
 import type {
   ActiveAmbulance,
   CaseType,
+  DecisionPoint,
   FreshnessState,
   IncidentResponse,
+  NextStep,
   PreAlertPayload,
   RankedHospital,
+  RerouteEvent,
 } from '../types/goldenroute'
 
 const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://127.0.0.1:8000'
@@ -42,6 +45,7 @@ export interface LiveState {
   toast: string | null
   latestPreAlert: PreAlertPayload | null
   lastIncident: IncidentResponse | null
+  rerouteEvent: RerouteEvent | null
 }
 
 export function useGoldenRouteLive(caseType: CaseType) {
@@ -56,6 +60,7 @@ export function useGoldenRouteLive(caseType: CaseType) {
     toast: null,
     latestPreAlert: null,
     lastIncident: null,
+    rerouteEvent: null,
   })
   const wsRef = useRef<WebSocket | null>(null)
   const retryRef = useRef(0)
@@ -121,18 +126,34 @@ export function useGoldenRouteLive(caseType: CaseType) {
             void fetchHospitals(caseType)
           } else if (type === 'ambulance_position') {
             const ambId = msg.ambulance_id as string
-            const updated: ActiveAmbulance = {
-              ambulance_id: ambId,
-              case_type: caseType,
-              severity: 'critical',
-              position: msg.position as ActiveAmbulance['position'],
-              primary: msg.primary as string,
-              backup: (msg.backup as string | null) ?? null,
-              primary_route: (msg.current_route as [number, number][]) ?? [],
-              backup_route: (msg.backup_route as [number, number][]) ?? [],
-              eta_minutes: (msg.eta_minutes as number) ?? 0,
-            }
             setState((prev) => {
+              const existing = prev.ambulances.find((a) => a.ambulance_id === ambId)
+              const updated: ActiveAmbulance = {
+                ambulance_id: ambId,
+                case_type: existing?.case_type ?? caseType,
+                severity: existing?.severity ?? 'critical',
+                position: msg.position as ActiveAmbulance['position'],
+                primary: msg.primary as string,
+                backup: (msg.backup as string | null) ?? null,
+                primary_route:
+                  (msg.route_geometry as [number, number][] | undefined) ??
+                  (msg.current_route as [number, number][] | undefined) ??
+                  existing?.primary_route ??
+                  [],
+                backup_route:
+                  (msg.backup_route as [number, number][] | undefined) ??
+                  existing?.backup_route ??
+                  [],
+                eta_minutes: (msg.eta_minutes as number) ?? existing?.eta_minutes ?? 0,
+                eta_low: (msg.eta_low as number | undefined) ?? existing?.eta_low,
+                eta_high: (msg.eta_high as number | undefined) ?? existing?.eta_high,
+                heading_deg: (msg.heading_deg as number | undefined) ?? existing?.heading_deg,
+                remaining_distance_m:
+                  (msg.remaining_distance_m as number | undefined) ??
+                  existing?.remaining_distance_m,
+                next_step: (msg.next_step as NextStep | null | undefined) ?? existing?.next_step,
+                decision_point: existing?.decision_point,
+              }
               const others = prev.ambulances.filter((a) => a.ambulance_id !== ambId)
               return {
                 ...prev,
@@ -142,11 +163,28 @@ export function useGoldenRouteLive(caseType: CaseType) {
             })
           } else if (type === 'recommendation_changed') {
             const reason = (msg.reason as string) ?? 'Recommendation updated'
-            setState((prev) => ({
-              ...prev,
-              toast: reason,
-              serverTime,
-            }))
+            const newPrimaryId = msg.new_primary as string
+            setState((prev) => {
+              const newHospName =
+                prev.hospitals.find((h) => h.hospital.hospital_id === newPrimaryId)?.hospital.name ??
+                newPrimaryId
+              return {
+                ...prev,
+                toast: reason,
+                serverTime,
+                rerouteEvent: {
+                  ambulance_id: (msg.ambulance_id as string) ?? 'amb-001',
+                  old_primary: (msg.old_primary as string) ?? '',
+                  new_primary: newPrimaryId,
+                  new_hospital_name: newHospName,
+                  old_route_geometry: (msg.old_route_geometry as [number, number][]) ?? [],
+                  new_route_geometry: (msg.new_route_geometry as [number, number][]) ?? [],
+                  decision_point: (msg.decision_point as DecisionPoint | null) ?? null,
+                  reason,
+                  started_at: Date.now(),
+                },
+              }
+            })
             void fetchHospitals(caseType)
           } else if (type === 'scenario_applied') {
             const ev = msg.event as string
@@ -235,6 +273,11 @@ export function useGoldenRouteLive(caseType: CaseType) {
           primary_route: data.primary_route,
           backup_route: data.backup_route,
           eta_minutes: data.pre_alert.eta,
+          eta_low: data.eta_low,
+          eta_high: data.eta_high,
+          heading_deg: data.heading_deg,
+          remaining_distance_m: data.remaining_distance_m,
+          next_step: data.next_step,
           decision_point: data.decision_point,
         },
       ],
@@ -292,6 +335,10 @@ export function useGoldenRouteLive(caseType: CaseType) {
     setState((prev) => ({ ...prev, toast: null }))
   }, [])
 
+  const clearRerouteEvent = useCallback(() => {
+    setState((prev) => ({ ...prev, rerouteEvent: null }))
+  }, [])
+
   return {
     ...state,
     API_URL,
@@ -300,5 +347,6 @@ export function useGoldenRouteLive(caseType: CaseType) {
     fetchRun,
     refreshHospitals: () => fetchHospitals(caseType),
     clearToast,
+    clearRerouteEvent,
   }
 }

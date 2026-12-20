@@ -26,7 +26,13 @@ A toggle that runs or replays the same incident two ways, nearest hospital vs Go
 A hospital-side screen: approaching ambulance with a countdown, case type and severity, the checklist for that case (for example cath lab, CT slot, blood, ventilator) and a readiness ring that fills as departments acknowledge. Update more often as the ambulance gets closer. Show only the minimal fields from the backend skill.
 
 ## Demo mode
-One button plays a scripted scenario from a fixed seed: incident, flood, recommendation switch, backup used. It must run offline from the recorded run if the backend is down. Add a keyboard shortcut to pause and step.
+One button plays a scripted scenario from a fixed seed: incident in Follow mode, flood, reroute moment, backup used, compare mode. It must run offline from the recorded run in Standard 3D mode if the backend is down. Keyboard shortcuts: `Space` to pause/resume, `ArrowRight` to step.
+
+## Navigation, Camera Modes & Realism (M5b)
+- **Camera modes (`useCameraMode`)**: `Overview` (`O`), `Follow` (`F`, pitch ~60°, zoom ~17, 150 m look-ahead, exponential easing with 359°→0° wrap, 1.2s fly-to), and `Free-fly` (manual drag switches from Follow to Free-fly and shows `Re-centre`). Honor `prefers-reduced-motion`.
+- **Turn-by-turn banner**: Top-center solid panel with maneuver icon, instruction, street, step distance, remaining distance, ETA range, and `"Recommended destination"` + readiness label. `aria-live="polite"`; updates only on `next_step` or reroute changes.
+- **Reroute moment**: On `recommendation_changed`, ease out (~1.5 s) unless in `Free-fly` (show `"View"` button instead), show dashed grey old route + animated new route, hold `"Recommended destination changed"` banner for 4 s, then restore camera mode.
+- **Realism mode**: Optional `Tile3DLayer` + `Tiles3DLoader` (Google Photorealistic 3D Tiles, default OFF) using `VITE_GOOGLE_MAPS_API_KEY`. Always show required Google attribution and `"Google Photorealistic 3D Tiles (third-party imagery)"`. Never cache or proxy tiles. Automatically fall back to Standard 3D (extruded open-data buildings) if key is missing, offline, tile request fails, or FPS < 30 for 3 s.
 
 ## Resilience
 - WebSocket reconnects with backoff and requests full state on reconnect.

@@ -7,7 +7,8 @@ If you add or change a dependency, update this file in the same task.
 - **Vite**: Fast local dev server, HMR, and production bundling.
 - **Tailwind CSS**: Utility-first styling for panels, overlays, and responsive layout.
 - **MapLibre GL JS**: Free, API-key-free vector/raster map rendering of Mumbai with 3D tilt support.
-- **deck.gl**: GPU-accelerated 3D data visualization layers (hospital readiness towers, ambulance trails, flood/traffic zones) on top of MapLibre.
+- **deck.gl**: GPU-accelerated 3D data visualization layers (`@deck.gl/core`, `@deck.gl/layers`, `@deck.gl/mapbox`, `@deck.gl/geo-layers`) for hospital readiness towers, ambulance trails, flood/traffic zones, and optional Google Photorealistic 3D Tiles (`Tile3DLayer`).
+- **@loaders.gl/3d-tiles**: OGC 3D Tiles loader (`Tiles3DLoader`) for Google Photorealistic 3D Tiles in Realism mode.
 
 ## Backend (`app_build/backend`)
 - **FastAPI (Python)**: Async HTTP API and WebSocket server for readiness ranking, scenario triggers, and live state streaming.

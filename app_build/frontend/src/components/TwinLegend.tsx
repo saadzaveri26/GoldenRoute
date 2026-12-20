@@ -3,9 +3,16 @@ import type { FreshnessState } from '../types/goldenroute'
 interface TwinLegendProps {
   freshness: FreshnessState
   snapshotSavedAt: string | null
+  realismOn: boolean
+  realismAttribution: string | null
 }
 
-export function TwinLegend({ freshness, snapshotSavedAt }: TwinLegendProps) {
+export function TwinLegend({
+  freshness,
+  snapshotSavedAt,
+  realismOn,
+  realismAttribution,
+}: TwinLegendProps) {
   const savedLabel = snapshotSavedAt
     ? new Date(snapshotSavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     : null
@@ -46,6 +53,13 @@ export function TwinLegend({ freshness, snapshotSavedAt }: TwinLegendProps) {
           <span>White ring = no live feed</span>
         </div>
       </div>
+
+      {realismOn && (
+        <div className="mt-1.5 border-t border-slate-800 pt-1.5 text-[11px] text-sky-300">
+          <strong>Google Photorealistic 3D Tiles (third-party imagery)</strong>
+          {realismAttribution ? ` · ${realismAttribution}` : ' · Google'}
+        </div>
+      )}
     </div>
   )
 }

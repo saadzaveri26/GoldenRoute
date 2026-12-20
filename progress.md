@@ -1,7 +1,7 @@
 # GoldenRoute Progress
 
 ## Current Status
-- All milestones M1–M8 complete and verified. Ready for Singularity 2.0 demo.
+- M5b (Navigation-style 3D experience & Realism mode) complete and verified. Ready for demo.
 
 ## Milestones
 
@@ -26,6 +26,15 @@
 
 ### M5: 3D Twin
 - [x] Map, hospital towers, ambulance trails, flood zones
+
+### M5b: Navigation-Style 3D Experience & Realism Mode
+- [x] Backend: OSRM steps & full geometry, maneuver instruction formatter + tests, enriched `ambulance_position` & `recommendation_changed` WS messages, `docs/schema.md` + `schemas.py`
+- [x] Frontend: `useCameraMode` hook (Overview, Follow, Free-fly, exponential easing, 359°→0° wrap, 1.2s fly-to, Re-centre, `F`/`O`/`Space`, `prefers-reduced-motion`)
+- [x] Frontend: Turn-by-turn navigation banner (advisory wording, high contrast, step-change updates, `aria-live="polite"`)
+- [x] Frontend: Reroute moment animation (1.5s camera ease-out, dashed grey old route, animated new route, 4s banner, Free-fly non-interruption with View button)
+- [x] Frontend: Realism mode (`Tile3DLayer` + `Tiles3DLoader`, Google 3D Tiles API key in `.env.example`, spike doc in `docs/`, height alignment, attribution, fallback chain, <30fps performance guard)
+- [x] Frontend: Standard 3D mode (extruded OSM/open-data buildings in dark calm style, 60fps)
+- [x] Quality & Docs: Impeccable shape/critique/audit/polish reports in `production_artifacts/`, `DESIGN.md`, update `goldenroute-twin-ui/SKILL.md` & `tech_stack.md`, extend Demo mode
 
 ### M6: Scenario Panel & Compare Mode
 - [x] Scenario panel (flood, traffic, hospital failure, reset)
@@ -54,3 +63,4 @@
 - M6: Added `ScenarioPanel.tsx` (flood, traffic, hospital failure, reset), `ComparePanel.tsx` (`GET /runs/{seed}` labelled `Simulation, seed 42`), recorded `app_build/.data/runs/42.json`; `npm run build` passes. Next: M7 (Pre-Alert & Resilience).
 - M7: Added `PreAlertCard.tsx` (minimal DPDP-aligned fields, live ETA countdown, department acknowledgment checklist, readiness bar) and snapshot timestamp indicator in `TwinLegend.tsx`; `npm run build` passes. Next: M8 (Demo Mode & Polish).
 - M8: Added offline-capable scripted Demo Mode (`demoScript.ts`, `DemoBar.tsx`, `Space`/`ArrowRight` shortcuts), `production_artifacts/README.md`, and verified all 20 backend tests, frontend build, and both live servers.
+- M5b: Added OSRM steps & maneuver instruction formatter (`routing/instructions.py`), enriched WS `ambulance_position` & `recommendation_changed`, `useCameraMode`, `CameraModeSwitcher`, `TurnByTurnBanner`, Reroute Moment animation, Standard 3D extruded buildings, Realism mode (`Tile3DLayer` + `Tiles3DLoader` with fallback & <30fps guard), `DESIGN.md`, spike/critique/audit docs; 25/25 backend tests and `npm run build` pass.

@@ -1,11 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
-import { MapboxOverlay } from '@deck.gl/mapbox'
+import { Deck, FlyToInterpolator } from '@deck.gl/core'
+import { Tile3DLayer } from '@deck.gl/geo-layers'
 import { ColumnLayer, PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers'
-import { MUMBAI_FLOOD_ZONES, MUMBAI_TRAFFIC_CORRIDORS } from '../data/zones'
-import type { ActiveAmbulance, RankedHospital } from '../types/goldenroute'
+import { MapboxOverlay } from '@deck.gl/mapbox'
+import { Tiles3DLoader } from '@loaders.gl/3d-tiles'
+import { MUMBAI_STANDARD_BUILDINGS, type ExtrudedBuilding } from '../data/mumbaiBuildings'
+import {
+  MUMBAI_FLOOD_ZONES,
+  MUMBAI_TRAFFIC_CORRIDORS,
+  type FloodZoneGeo,
+  type TrafficCorridorGeo,
+} from '../data/zones'
+import type { CameraViewState } from '../hooks/useCameraMode'
+import type { ActiveAmbulance, RankedHospital, RerouteEvent } from '../types/goldenroute'
 
-const MUMBAI_CENTER: [number, number] = [72.862, 19.045]
+const GOOGLE_TILES_URL = 'https://tile.googleapis.com/v1/3dtiles/root.json'
 
 const OSM_STYLE: maplibregl.StyleSpecification = {
   version: 8,
@@ -40,6 +50,24 @@ function hasWebGLSupport(): boolean {
   }
 }
 
+function animateRouteSlice(
+  coords: [number, number][],
+  progress: number,
+): [number, number][] {
+  if (coords.length < 2 || progress >= 1) return coords
+  if (progress <= 0) return [coords[0], coords[0]]
+  const exactIdx = progress * (coords.length - 1)
+  const whole = Math.floor(exactIdx)
+  const frac = exactIdx - whole
+  const sliced = coords.slice(0, whole + 1)
+  if (whole < coords.length - 1) {
+    const [x1, y1] = coords[whole]
+    const [x2, y2] = coords[whole + 1]
+    sliced.push([x1 + (x2 - x1) * frac, y1 + (y2 - y1) * frac])
+  }
+  return sliced
+}
+
 interface MumbaiTwinMapProps {
   hospitals: RankedHospital[]
   ambulances: ActiveAmbulance[]
@@ -47,7 +75,16 @@ interface MumbaiTwinMapProps {
   activeTraffic: string[]
   selectedHospitalId: string | null
   primaryHospitalId: string | null
+  rerouteEvent: RerouteEvent | null
+  viewState: CameraViewState
+  realismOn: boolean
+  googleApiKey: string
+  onViewStateChange: (vs: CameraViewState) => void
+  onUserDrag: () => void
   onSelectHospital: (hospital: RankedHospital) => void
+  onRealismAttribution: (text: string | null) => void
+  onRealismFallback: (reason: string) => void
+  onRealismLowFps: () => void
 }
 
 export function MumbaiTwinMap({
@@ -57,194 +94,395 @@ export function MumbaiTwinMap({
   activeTraffic,
   selectedHospitalId,
   primaryHospitalId,
+  rerouteEvent,
+  viewState,
+  realismOn,
+  googleApiKey,
+  onViewStateChange,
+  onUserDrag,
   onSelectHospital,
+  onRealismAttribution,
+  onRealismFallback,
+  onRealismLowFps,
 }: MumbaiTwinMapProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null)
+  const deckCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const mapRef = useRef<maplibregl.Map | null>(null)
   const overlayRef = useRef<MapboxOverlay | null>(null)
+  const standaloneDeckRef = useRef<Deck | null>(null)
   const [webglAvailable] = useState<boolean>(() => hasWebGLSupport())
+  const [rerouteDrawProgress, setRerouteDrawProgress] = useState(1)
+
+  // Animate new route stroke during reroute moment
+  useEffect(() => {
+    if (!rerouteEvent) {
+      setRerouteDrawProgress(1)
+      return
+    }
+    setRerouteDrawProgress(0.05)
+    let rafId = 0
+    const start = performance.now()
+    const duration = 1200
+    const step = (now: number) => {
+      const p = Math.min(1, (now - start) / duration)
+      setRerouteDrawProgress(p)
+      if (p < 1) rafId = requestAnimationFrame(step)
+    }
+    rafId = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(rafId)
+  }, [rerouteEvent])
+
+  // Performance guard: if FPS < 30 for 3s in Realism mode, offer to switch off
+  useEffect(() => {
+    if (!realismOn) return
+    let frames = 0
+    let lowSeconds = 0
+    let lastCheck = performance.now()
+    let rafId = 0
+
+    const loop = (now: number) => {
+      frames += 1
+      const elapsed = now - lastCheck
+      if (elapsed >= 1000) {
+        const fps = (frames * 1000) / elapsed
+        frames = 0
+        lastCheck = now
+        if (fps < 30) {
+          lowSeconds += 1
+          if (lowSeconds >= 3) {
+            onRealismLowFps()
+            return
+          }
+        } else {
+          lowSeconds = 0
+        }
+      }
+      rafId = requestAnimationFrame(loop)
+    }
+    rafId = requestAnimationFrame(loop)
+    return () => cancelAnimationFrame(rafId)
+  }, [realismOn, onRealismLowFps])
 
   const layers = useMemo(() => {
+    const zOffset = realismOn ? 18 : 0
     const floodPolygons = MUMBAI_FLOOD_ZONES.filter((z) => activeFloods.includes(z.zone_id))
     const trafficPolygons = MUMBAI_TRAFFIC_CORRIDORS.filter((c) =>
       activeTraffic.includes(c.corridor_id),
     )
 
-    const floodLayer = new PolygonLayer({
-      id: 'flood-zones',
-      data: floodPolygons,
-      getPolygon: (d) => d.polygon,
-      getFillColor: [14, 165, 233, 95],
-      getLineColor: [56, 189, 248, 220],
-      lineWidthMinPixels: 2,
-      stroked: true,
-      filled: true,
-    })
+    const resultLayers = []
 
-    const trafficLayer = new PolygonLayer({
-      id: 'traffic-corridors',
-      data: trafficPolygons,
-      getPolygon: (d) => d.polygon,
-      getFillColor: [245, 158, 11, 55],
-      getLineColor: [251, 191, 36, 190],
-      lineWidthMinPixels: 2,
-      stroked: true,
-      filled: true,
-    })
+    if (realismOn && googleApiKey) {
+      resultLayers.push(
+        new Tile3DLayer({
+          id: 'google-3d-tiles',
+          data: GOOGLE_TILES_URL,
+          loaders: [Tiles3DLoader],
+          loadOptions: {
+            fetch: {
+              headers: {
+                'X-GOOG-API-KEY': googleApiKey,
+              },
+            },
+          },
+          operation: 'terrain+draw',
+          onTilesetLoad: (tileset3d) => {
+            tileset3d.options.maximumScreenSpaceError = 4
+          },
+          onTileError: () => {
+            onRealismFallback('Realism unavailable, showing standard 3D')
+          },
+          onTraversalComplete: (selectedTiles: unknown[]) => {
+            const credits = new Set<string>()
+            for (const tile of selectedTiles) {
+              const c = (tile as { content?: { gltf?: { asset?: { copyright?: string } } } })
+                ?.content?.gltf?.asset?.copyright
+              if (c) credits.add(c)
+            }
+            onRealismAttribution(credits.size > 0 ? Array.from(credits).join('; ') : 'Google')
+            return selectedTiles as never
+          },
+        }),
+      )
+    } else {
+      // Standard 3D Mode: calm dark extruded open-data buildings
+      resultLayers.push(
+        new PolygonLayer<ExtrudedBuilding>({
+          id: 'standard-3d-buildings',
+          data: MUMBAI_STANDARD_BUILDINGS,
+          extruded: true,
+          wireframe: false,
+          getPolygon: (d) => d.polygon,
+          getElevation: (d) => d.height_m,
+          getFillColor: [30, 41, 59, 175],
+          getLineColor: [51, 65, 85, 160],
+          lineWidthMinPixels: 1,
+        }),
+      )
+    }
 
-    // Confidence band outer/upper translucent cap
-    const confidenceCapLayer = new ColumnLayer<RankedHospital>({
-      id: 'hospital-confidence-caps',
-      data: hospitals,
-      diskResolution: 12,
-      radius: 260,
-      extruded: true,
-      elevationScale: 2400,
-      getPosition: (d) => [d.hospital.location.lon, d.hospital.location.lat],
-      getElevation: (d) => Math.max(0.12, d.p_high),
-      getFillColor: (d) =>
-        d.hospital.feed === 'none' ? [148, 163, 184, 70] : [250, 204, 21, 55],
-      transitions: {
-        getElevation: 450,
-      },
-    })
+    resultLayers.push(
+      new PolygonLayer<FloodZoneGeo>({
+        id: 'flood-zones',
+        data: floodPolygons,
+        getPolygon: (d) =>
+          d.polygon.map(([lon, lat]): [number, number, number] => [lon, lat, zOffset]),
+        getFillColor: [14, 165, 233, 95],
+        getLineColor: [56, 189, 248, 220],
+        lineWidthMinPixels: 2,
+        stroked: true,
+        filled: true,
+      }),
+      new PolygonLayer<TrafficCorridorGeo>({
+        id: 'traffic-corridors',
+        data: trafficPolygons,
+        getPolygon: (d) =>
+          d.polygon.map(([lon, lat]): [number, number, number] => [lon, lat, zOffset]),
+        getFillColor: [245, 158, 11, 55],
+        getLineColor: [251, 191, 36, 190],
+        lineWidthMinPixels: 2,
+        stroked: true,
+        filled: true,
+      }),
+      new ColumnLayer<RankedHospital>({
+        id: 'hospital-confidence-caps',
+        data: hospitals,
+        diskResolution: 12,
+        radius: 240,
+        extruded: true,
+        elevationScale: 2400,
+        getPosition: (d) => [d.hospital.location.lon, d.hospital.location.lat, zOffset],
+        getElevation: (d) => Math.max(0.12, d.p_high),
+        getFillColor: (d) =>
+          d.hospital.feed === 'none' ? [148, 163, 184, 70] : [250, 204, 21, 55],
+        transitions: { getElevation: 450 },
+      }),
+      new ColumnLayer<RankedHospital>({
+        id: 'hospital-readiness-towers',
+        data: hospitals,
+        diskResolution: 12,
+        radius: 175,
+        extruded: true,
+        elevationScale: 2400,
+        pickable: true,
+        getPosition: (d) => [d.hospital.location.lon, d.hospital.location.lat, zOffset],
+        getElevation: (d) => Math.max(0.08, d.p_ready),
+        getFillColor: (d) => {
+          if (d.hospital.hospital_id === selectedHospitalId) return [255, 255, 255, 240]
+          if (d.hospital.hospital_id === primaryHospitalId) return [245, 158, 11, 240]
+          if (d.p_ready >= 0.7) return [16, 185, 129, 220]
+          if (d.p_ready >= 0.4) return [251, 191, 36, 210]
+          return [244, 63, 94, 210]
+        },
+        onClick: (info) => {
+          if (info.object) onSelectHospital(info.object)
+        },
+        transitions: { getElevation: 450, getFillColor: 300 },
+      }),
+      new ScatterplotLayer<RankedHospital>({
+        id: 'no-feed-outlines',
+        data: hospitals.filter((h) => h.hospital.feed === 'none'),
+        getPosition: (d) => [d.hospital.location.lon, d.hospital.location.lat, zOffset + 5],
+        getRadius: 320,
+        stroked: true,
+        filled: false,
+        lineWidthMinPixels: 2,
+        getLineColor: [226, 232, 240, 230],
+      }),
+    )
 
-    // Solid inner column proportional to P_ready
-    const readinessTowerLayer = new ColumnLayer<RankedHospital>({
-      id: 'hospital-readiness-towers',
-      data: hospitals,
-      diskResolution: 12,
-      radius: 190,
-      extruded: true,
-      elevationScale: 2400,
-      pickable: true,
-      getPosition: (d) => [d.hospital.location.lon, d.hospital.location.lat],
-      getElevation: (d) => Math.max(0.08, d.p_ready),
-      getFillColor: (d) => {
-        if (d.hospital.hospital_id === selectedHospitalId) return [255, 255, 255, 240]
-        if (d.hospital.hospital_id === primaryHospitalId) return [245, 158, 11, 240]
-        if (d.p_ready >= 0.7) return [16, 185, 129, 220]
-        if (d.p_ready >= 0.4) return [251, 191, 36, 210]
-        return [244, 63, 94, 210]
-      },
-      onClick: (info) => {
-        if (info.object) {
-          onSelectHospital(info.object)
-        }
-      },
-      transitions: {
-        getElevation: 450,
-        getFillColor: 300,
-      },
-    })
+    // Reroute old route (dashed-look muted grey) + animated new route
+    if (rerouteEvent && rerouteEvent.old_route_geometry.length >= 2) {
+      resultLayers.push(
+        new PathLayer<[number, number][]>({
+          id: 'reroute-old-path',
+          data: [rerouteEvent.old_route_geometry],
+          getPath: (d) => d.map(([lon, lat]): [number, number, number] => [lon, lat, zOffset + 6]),
+          getColor: [148, 163, 184, 150],
+          widthMinPixels: 3,
+          rounded: true,
+        }),
+      )
+    }
 
-    // Distinct outline ring for hospitals with no live feed
-    const noFeedRingLayer = new ScatterplotLayer<RankedHospital>({
-      id: 'no-feed-outlines',
-      data: hospitals.filter((h) => h.hospital.feed === 'none'),
-      getPosition: (d) => [d.hospital.location.lon, d.hospital.location.lat],
-      getRadius: 340,
-      stroked: true,
-      filled: false,
-      lineWidthMinPixels: 2,
-      getLineColor: [226, 232, 240, 230],
-    })
+    resultLayers.push(
+      new PathLayer<ActiveAmbulance>({
+        id: 'backup-routes',
+        data: ambulances.filter((a) => a.backup_route.length >= 2),
+        getPath: (d) =>
+          d.backup_route.map(([lon, lat]): [number, number, number] => [lon, lat, zOffset + 6]),
+        getColor: [56, 189, 248, 175],
+        widthMinPixels: 2.5,
+        rounded: true,
+      }),
+      new PathLayer<ActiveAmbulance>({
+        id: 'primary-routes',
+        data: ambulances.filter((a) => a.primary_route.length >= 2),
+        getPath: (d) => {
+          const path = rerouteEvent
+            ? animateRouteSlice(d.primary_route, rerouteDrawProgress)
+            : d.primary_route
+          return path.map(([lon, lat]): [number, number, number] => [lon, lat, zOffset + 8])
+        },
+        getColor: [245, 158, 11, 245],
+        widthMinPixels: 4.5,
+        rounded: true,
+      }),
+      new ScatterplotLayer<ActiveAmbulance>({
+        id: 'decision-points',
+        data: ambulances.filter((a) => a.decision_point != null),
+        getPosition: (d) => [
+          d.decision_point!.location.lon,
+          d.decision_point!.location.lat,
+          zOffset + 10,
+        ],
+        getRadius: 150,
+        filled: true,
+        stroked: true,
+        lineWidthMinPixels: 2,
+        getFillColor: [56, 189, 248, 230],
+        getLineColor: [255, 255, 255, 255],
+      }),
+      new ScatterplotLayer<ActiveAmbulance>({
+        id: 'ambulance-markers',
+        data: ambulances,
+        getPosition: (d) => [d.position.lon, d.position.lat, zOffset + 14],
+        getRadius: 165,
+        filled: true,
+        stroked: true,
+        lineWidthMinPixels: 2.5,
+        getFillColor: [250, 204, 21, 255],
+        getLineColor: [15, 23, 42, 255],
+      }),
+    )
 
-    const primaryPathsLayer = new PathLayer<ActiveAmbulance>({
-      id: 'primary-routes',
-      data: ambulances.filter((a) => a.primary_route.length >= 2),
-      getPath: (d) => d.primary_route,
-      getColor: [245, 158, 11, 240],
-      widthMinPixels: 4,
-      rounded: true,
-    })
-
-    const backupPathsLayer = new PathLayer<ActiveAmbulance>({
-      id: 'backup-routes',
-      data: ambulances.filter((a) => a.backup_route.length >= 2),
-      getPath: (d) => d.backup_route,
-      getColor: [56, 189, 248, 175],
-      widthMinPixels: 2.5,
-      rounded: true,
-    })
-
-    const decisionPointsLayer = new ScatterplotLayer<ActiveAmbulance>({
-      id: 'decision-points',
-      data: ambulances.filter((a) => a.decision_point != null),
-      getPosition: (d) => [
-        d.decision_point!.location.lon,
-        d.decision_point!.location.lat,
-      ],
-      getRadius: 150,
-      filled: true,
-      stroked: true,
-      lineWidthMinPixels: 2,
-      getFillColor: [56, 189, 248, 230],
-      getLineColor: [255, 255, 255, 255],
-    })
-
-    const ambulanceMarkersLayer = new ScatterplotLayer<ActiveAmbulance>({
-      id: 'ambulance-markers',
-      data: ambulances,
-      getPosition: (d) => [d.position.lon, d.position.lat],
-      getRadius: 170,
-      filled: true,
-      stroked: true,
-      lineWidthMinPixels: 2.5,
-      getFillColor: [250, 204, 21, 255],
-      getLineColor: [15, 23, 42, 255],
-    })
-
-    return [
-      floodLayer,
-      trafficLayer,
-      confidenceCapLayer,
-      readinessTowerLayer,
-      noFeedRingLayer,
-      backupPathsLayer,
-      primaryPathsLayer,
-      decisionPointsLayer,
-      ambulanceMarkersLayer,
-    ]
+    return resultLayers
   }, [
+    realismOn,
+    googleApiKey,
     hospitals,
     ambulances,
     activeFloods,
     activeTraffic,
     selectedHospitalId,
     primaryHospitalId,
+    rerouteEvent,
+    rerouteDrawProgress,
     onSelectHospital,
+    onRealismFallback,
+    onRealismAttribution,
   ])
 
+  // Standard 3D Mode: MapLibre + MapboxOverlay
   useEffect(() => {
-    if (!webglAvailable || !mapContainerRef.current) return
+    if (!webglAvailable || realismOn || !mapContainerRef.current) return
 
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
       style: OSM_STYLE,
-      center: MUMBAI_CENTER,
-      zoom: 11.4,
-      pitch: 48,
-      bearing: -10,
+      center: [viewState.longitude, viewState.latitude],
+      zoom: viewState.zoom,
+      pitch: viewState.pitch,
+      bearing: viewState.bearing,
     })
 
-    const overlay = new MapboxOverlay({
-      interleaved: false,
-      layers: [],
-    })
-
+    const overlay = new MapboxOverlay({ interleaved: false, layers: [] })
     map.addControl(new maplibregl.NavigationControl(), 'bottom-right')
     map.addControl(overlay)
+
+    map.on('dragstart', () => onUserDrag())
+    map.on('wheel', () => onUserDrag())
+    map.on('moveend', () => {
+      const c = map.getCenter()
+      onViewStateChange({
+        longitude: c.lng,
+        latitude: c.lat,
+        zoom: map.getZoom(),
+        pitch: map.getPitch(),
+        bearing: map.getBearing(),
+      })
+    })
+
+    mapRef.current = map
     overlayRef.current = overlay
 
     return () => {
       overlayRef.current = null
+      mapRef.current = null
       map.remove()
     }
-  }, [webglAvailable])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [webglAvailable, realismOn])
+
+  // Sync viewState into MapLibre
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || realismOn) return
+    const dur = viewState.transitionDuration ?? 0
+    if (dur > 0) {
+      map.flyTo({
+        center: [viewState.longitude, viewState.latitude],
+        zoom: viewState.zoom,
+        pitch: viewState.pitch,
+        bearing: viewState.bearing,
+        duration: dur,
+        essential: true,
+      })
+    } else {
+      map.jumpTo({
+        center: [viewState.longitude, viewState.latitude],
+        zoom: viewState.zoom,
+        pitch: viewState.pitch,
+        bearing: viewState.bearing,
+      })
+    }
+  }, [viewState, realismOn])
 
   useEffect(() => {
-    overlayRef.current?.setProps({ layers })
-  }, [layers])
+    if (!realismOn) {
+      overlayRef.current?.setProps({ layers })
+    }
+  }, [layers, realismOn])
+
+  // Realism Mode: standalone Deck with Tile3DLayer
+  useEffect(() => {
+    if (!webglAvailable || !realismOn || !deckCanvasRef.current) return
+
+    const deck = new Deck({
+      canvas: deckCanvasRef.current,
+      initialViewState: viewState,
+      controller: true,
+      layers: [],
+      onDragStart: () => onUserDrag(),
+      onViewStateChange: ({ viewState: nextVs }) => {
+        const vs = nextVs as CameraViewState
+        onViewStateChange(vs)
+      },
+    })
+    standaloneDeckRef.current = deck
+
+    return () => {
+      standaloneDeckRef.current = null
+      deck.finalize()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [webglAvailable, realismOn])
+
+  useEffect(() => {
+    if (!realismOn || !standaloneDeckRef.current) return
+    const dur = viewState.transitionDuration ?? 0
+    standaloneDeckRef.current.setProps({
+      layers,
+      initialViewState:
+        dur > 0
+          ? {
+              ...viewState,
+              transitionDuration: dur,
+              transitionInterpolator: new FlyToInterpolator(),
+            }
+          : viewState,
+    })
+  }, [layers, viewState, realismOn])
 
   if (!webglAvailable) {
     return (
@@ -284,5 +522,21 @@ export function MumbaiTwinMap({
     )
   }
 
-  return <div ref={mapContainerRef} className="h-full w-full" aria-label="Mumbai 3D digital twin map" />
+  return (
+    <div className="relative h-full w-full">
+      {realismOn ? (
+        <canvas
+          ref={deckCanvasRef}
+          className="h-full w-full"
+          aria-label="Mumbai Photorealistic 3D digital twin"
+        />
+      ) : (
+        <div
+          ref={mapContainerRef}
+          className="h-full w-full"
+          aria-label="Mumbai 3D digital twin map"
+        />
+      )}
+    </div>
+  )
 }
