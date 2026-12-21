@@ -1,4 +1,5 @@
 import { X, CheckCircle2, AlertTriangle, Radio } from 'lucide-react'
+import { formatStatusLabel, formatTier } from '../data/caseConfig'
 import type { RankedHospital } from '../types/goldenroute'
 
 interface HospitalDetailPanelProps {
@@ -47,15 +48,15 @@ export function HospitalDetailPanel({
                 Recommended Backup
               </span>
             )}
-            <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-300 border border-slate-700">
-              {item.status_label}
+            <span className="rounded-full bg-slate-800 px-2 py-0.5 text-xs text-slate-200 border border-slate-700">
+              {formatStatusLabel(item.status_label)}
             </span>
           </div>
-          <h2 className="mt-2 text-base font-semibold leading-snug text-slate-50">
+          <h2 className="mt-2 text-base font-semibold leading-snug text-white">
             {hospital.name}
           </h2>
-          <p className="text-xs text-slate-400">
-            {hospital.area} · {hospital.tier.replace('_', ' ')}
+          <p className="text-xs text-slate-300">
+            {hospital.area} · {formatTier(hospital.tier)}
           </p>
         </div>
         <button

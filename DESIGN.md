@@ -14,14 +14,14 @@ colors:
   rose-alert: "#f43f5e"
 typography:
   body:
-    fontFamily: "Inter, system-ui, -apple-system, sans-serif"
+    fontFamily: "Plus Jakarta Sans, system-ui, -apple-system, sans-serif"
     fontSize: "0.75rem"
     fontWeight: 400
     lineHeight: 1.4
   mono:
-    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace"
+    fontFamily: "JetBrains Mono, ui-monospace, SFMono-Regular, monospace"
     fontSize: "0.75rem"
-    fontWeight: 600
+    fontWeight: 500
     lineHeight: 1.2
 rounded:
   sm: "4px"

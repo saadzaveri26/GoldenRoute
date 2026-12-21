@@ -1,7 +1,7 @@
 # GoldenRoute Progress
 
 ## Current Status
-- M5b (Navigation-style 3D experience & Realism mode) complete and verified. Ready for demo.
+- M5c (UI redesign and polish) complete and verified. Ready for demo.
 
 ## Milestones
 
@@ -36,6 +36,13 @@
 - [x] Frontend: Standard 3D mode (extruded OSM/open-data buildings in dark calm style, 60fps)
 - [x] Quality & Docs: Impeccable shape/critique/audit/polish reports in `production_artifacts/`, `DESIGN.md`, update `goldenroute-twin-ui/SKILL.md` & `tech_stack.md`, extend Demo mode
 
+### M5c: UI Redesign and Polish
+- [x] Before screenshots (1920x1080, 1366x768) in `designs/before/`, critique in `production_artifacts/critique-m5c.md`, shape brief
+- [x] P0: Camera framing + Reset view, fix 3D towers/routes/ambulance rendering, dark vector basemap with attribution, fix case-type pre-alert sync + test, fix scenario state & plain-language labels
+- [x] P1: Slim top bar, single collapsible Recommendation card (<360px), compact Events strip, Pre-alert drawer (readiness ring, big ETA, severity chip, Esc/x close), slim bottom status strip + Legend popover, merged Demo pill, real/honest Compare panel
+- [x] P2: Type scale & pairing, 4.5:1 contrast & subtle elevation, 8px grid, 150-250ms motion + reduced-motion, loading/empty states, responsive 1366x768 & mobile, tab title/favicon/tooltips
+- [x] After screenshots in `designs/after/`, `production_artifacts/audit-m5c.md`, `DESIGN.md` update, verify all tests & build, push
+
 ### M6: Scenario Panel & Compare Mode
 - [x] Scenario panel (flood, traffic, hospital failure, reset)
 - [x] Compare mode (nearest vs readiness)
@@ -64,3 +71,4 @@
 - M7: Added `PreAlertCard.tsx` (minimal DPDP-aligned fields, live ETA countdown, department acknowledgment checklist, readiness bar) and snapshot timestamp indicator in `TwinLegend.tsx`; `npm run build` passes. Next: M8 (Demo Mode & Polish).
 - M8: Added offline-capable scripted Demo Mode (`demoScript.ts`, `DemoBar.tsx`, `Space`/`ArrowRight` shortcuts), `production_artifacts/README.md`, and verified all 20 backend tests, frontend build, and both live servers.
 - M5b: Added OSRM steps & maneuver instruction formatter (`routing/instructions.py`), enriched WS `ambulance_position` & `recommendation_changed`, `useCameraMode`, `CameraModeSwitcher`, `TurnByTurnBanner`, Reroute Moment animation, Standard 3D extruded buildings, Realism mode (`Tile3DLayer` + `Tiles3DLoader` with fallback & <30fps guard), `DESIGN.md`, spike/critique/audit docs; 25/25 backend tests and `npm run build` pass.
+- M5c: Redesigned UI with CARTO Dark Matter vector basemap, fixed 3D tower confidence-spire rendering & dashed backup routes (`@deck.gl/extensions`), unified `caseConfig.ts` & scenario `clear` endpoint, `RecommendationCard`, `EventsStrip`, `PreAlertCard` drawer with readiness ring, `TwinLegend` popover, merged `DemoBar`, `Plus Jakarta Sans` + `JetBrains Mono`, before/after screenshots & critique/audit reports; 27/27 backend tests and `npm run build` pass.

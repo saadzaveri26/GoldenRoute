@@ -11,11 +11,11 @@ export interface CameraViewState {
 }
 
 export const OVERVIEW_VIEW: CameraViewState = {
-  longitude: 72.862,
+  longitude: 72.855,
   latitude: 19.045,
-  zoom: 11.4,
-  pitch: 48,
-  bearing: -10,
+  zoom: 11.9,
+  pitch: 55,
+  bearing: -20,
 }
 
 /** Shortest-angle interpolation in degrees, handling 359 -> 0 wrap cleanly. */

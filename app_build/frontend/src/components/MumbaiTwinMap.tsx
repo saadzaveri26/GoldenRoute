@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
 import { Deck, FlyToInterpolator } from '@deck.gl/core'
+import { PathStyleExtension, type PathStyleExtensionProps } from '@deck.gl/extensions'
 import { Tile3DLayer } from '@deck.gl/geo-layers'
 import { ColumnLayer, PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers'
 import { MapboxOverlay } from '@deck.gl/mapbox'
@@ -16,24 +17,17 @@ import type { CameraViewState } from '../hooks/useCameraMode'
 import type { ActiveAmbulance, RankedHospital, RerouteEvent } from '../types/goldenroute'
 
 const GOOGLE_TILES_URL = 'https://tile.googleapis.com/v1/3dtiles/root.json'
+const CARTO_DARK_VECTOR_STYLE =
+  'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json'
 
-const OSM_STYLE: maplibregl.StyleSpecification = {
+const OFFLINE_DARK_STYLE: maplibregl.StyleSpecification = {
   version: 8,
-  sources: {
-    osm: {
-      type: 'raster',
-      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-      tileSize: 256,
-      attribution: '&copy; OpenStreetMap contributors',
-    },
-  },
+  sources: {},
   layers: [
     {
-      id: 'osm-tiles',
-      type: 'raster',
-      source: 'osm',
-      minzoom: 0,
-      maxzoom: 19,
+      id: 'background',
+      type: 'background',
+      paint: { 'background-color': '#09111e' },
     },
   ],
 }
@@ -248,14 +242,14 @@ export function MumbaiTwinMap({
         id: 'hospital-confidence-caps',
         data: hospitals,
         diskResolution: 12,
-        radius: 240,
+        radius: 110,
         extruded: true,
-        elevationScale: 2400,
+        elevationScale: 3200,
         getPosition: (d) => [d.hospital.location.lon, d.hospital.location.lat, zOffset],
-        getElevation: (d) => Math.max(0.12, d.p_high),
+        getElevation: (d) => Math.max(0.15, d.p_high),
         getFillColor: (d) =>
-          d.hospital.feed === 'none' ? [148, 163, 184, 70] : [250, 204, 21, 55],
-        transitions: { getElevation: 450 },
+          d.hospital.feed === 'none' ? [226, 232, 240, 110] : [250, 204, 21, 95],
+        transitions: { getElevation: 250 },
       }),
       new ColumnLayer<RankedHospital>({
         id: 'hospital-readiness-towers',
@@ -263,21 +257,21 @@ export function MumbaiTwinMap({
         diskResolution: 12,
         radius: 175,
         extruded: true,
-        elevationScale: 2400,
+        elevationScale: 3200,
         pickable: true,
         getPosition: (d) => [d.hospital.location.lon, d.hospital.location.lat, zOffset],
-        getElevation: (d) => Math.max(0.08, d.p_ready),
+        getElevation: (d) => Math.max(0.1, d.p_ready),
         getFillColor: (d) => {
-          if (d.hospital.hospital_id === selectedHospitalId) return [255, 255, 255, 240]
-          if (d.hospital.hospital_id === primaryHospitalId) return [245, 158, 11, 240]
-          if (d.p_ready >= 0.7) return [16, 185, 129, 220]
-          if (d.p_ready >= 0.4) return [251, 191, 36, 210]
-          return [244, 63, 94, 210]
+          if (d.hospital.hospital_id === selectedHospitalId) return [255, 255, 255, 250]
+          if (d.hospital.hospital_id === primaryHospitalId) return [245, 158, 11, 250]
+          if (d.p_ready >= 0.7) return [16, 185, 129, 240]
+          if (d.p_ready >= 0.4) return [251, 191, 36, 235]
+          return [244, 63, 94, 235]
         },
         onClick: (info) => {
           if (info.object) onSelectHospital(info.object)
         },
-        transitions: { getElevation: 450, getFillColor: 300 },
+        transitions: { getElevation: 250, getFillColor: 200 },
       }),
       new ScatterplotLayer<RankedHospital>({
         id: 'no-feed-outlines',
@@ -293,29 +287,35 @@ export function MumbaiTwinMap({
       }),
     )
 
-    // Reroute old route (dashed-look muted grey) + animated new route
+    // Reroute old route (dashed grey) + animated new route
     if (rerouteEvent && rerouteEvent.old_route_geometry.length >= 2) {
       resultLayers.push(
-        new PathLayer<[number, number][]>({
+        new PathLayer<[number, number][], PathStyleExtensionProps<[number, number][]>>({
           id: 'reroute-old-path',
           data: [rerouteEvent.old_route_geometry],
           getPath: (d) => d.map(([lon, lat]): [number, number, number] => [lon, lat, zOffset + 6]),
-          getColor: [148, 163, 184, 150],
+          getColor: [148, 163, 184, 175],
           widthMinPixels: 3,
           rounded: true,
+          extensions: [new PathStyleExtension({ dash: true })],
+          getDashArray: [6, 4],
+          dashJustified: true,
         }),
       )
     }
 
     resultLayers.push(
-      new PathLayer<ActiveAmbulance>({
+      new PathLayer<ActiveAmbulance, PathStyleExtensionProps<ActiveAmbulance>>({
         id: 'backup-routes',
         data: ambulances.filter((a) => a.backup_route.length >= 2),
         getPath: (d) =>
           d.backup_route.map(([lon, lat]): [number, number, number] => [lon, lat, zOffset + 6]),
-        getColor: [56, 189, 248, 175],
-        widthMinPixels: 2.5,
+        getColor: [56, 189, 248, 200],
+        widthMinPixels: 3,
         rounded: true,
+        extensions: [new PathStyleExtension({ dash: true })],
+        getDashArray: [6, 4],
+        dashJustified: true,
       }),
       new PathLayer<ActiveAmbulance>({
         id: 'primary-routes',
@@ -385,11 +385,18 @@ export function MumbaiTwinMap({
 
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
-      style: OSM_STYLE,
+      style: navigator.onLine ? CARTO_DARK_VECTOR_STYLE : OFFLINE_DARK_STYLE,
       center: [viewState.longitude, viewState.latitude],
       zoom: viewState.zoom,
       pitch: viewState.pitch,
       bearing: viewState.bearing,
+    })
+
+    map.on('error', () => {
+      // Fall back cleanly if remote vector style fails to load
+      if (map.getStyle()?.layers?.length === 0) {
+        map.setStyle(OFFLINE_DARK_STYLE)
+      }
     })
 
     const overlay = new MapboxOverlay({ interleaved: false, layers: [] })

@@ -35,7 +35,7 @@ FeedStatus = Literal["live", "manual", "none"]
 HospitalTier = Literal["public_tertiary", "private_tertiary", "public_general", "specialty"]
 CaseType = Literal["stroke", "cardiac", "trauma", "obstetric"]
 Severity = Literal["critical", "urgent", "moderate"]
-ScenarioType = Literal["flood", "traffic", "hospital_failure", "reset"]
+ScenarioType = Literal["flood", "traffic", "hospital_failure", "clear", "reset"]
 
 
 class HospitalState(BaseModel):

@@ -1,0 +1,10 @@
+# M5c Shape Brief: GoldenRoute 3D Twin Overhaul
+
+1. **Job & Audience:** Mumbai EMS dispatchers, crews, and Singularity 2.0 judges in **Operate** mode. The 3D Mumbai twin is the hero; HUD panels stay under 35% of the `1920x1080` viewport.
+2. **Visual & Spatial Architecture:**
+   - **Basemap:** Dark, low-saturation vector style (Carto Dark Matter GL style `https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json` with subdued labels, clear Arabian Sea/harbor water vs dark land contrast, and subtle 3D extruded buildings; offline fallback to local dark vector/canvas style).
+   - **3D Towers & Routes:** Bold `ColumnLayer` readiness towers (`elevationScale: 3200`) with a distinct elevated translucent cap (`p_high - p_ready` stacked above or subtly offset so it never washes out the solid readiness core), crisp `no-feed` white rings, solid amber primary route, dashed sky-blue backup route, decision point, and ambulance marker.
+   - **Top Bar (slim):** Left = `GoldenRoute` + `Mumbai Golden-Hour Twin`; Middle = Case Type selector (`Stroke`, `Cardiac (STEMI)`, `Major Trauma`, `Obstetric`); Right = one filled primary button (`Dispatch test incident`) + secondary icon buttons (`Reset view`, `Camera mode`, `Realism`, `Compare`, `Pre-alert`, `Demo`) with tooltips.
+   - **Left Rail (`max-w-[360px]`):** Single collapsible `Recommendation` card (hospital name, large `96%` readiness + band, ETA range, readiness chip with icon, 1-line backup hospital, 1-sentence reason, or calm `"No active incident"` empty state) + compact collapsible `Events` strip of plain-language toggle chips + Reset. Active scenarios also appear as removable chips (`×`) on the map.
+   - **Right Drawer (`max-w-[380px]`):** `Pre-Alert` drawer (opens on alert/button, closes with `×` or `Escape`) featuring a large ETA countdown, severity chip, department readiness ring, checklist, and `"DPDP-minimised: no name, phone or ID"` footer.
+   - **Bottom Bar:** Slim status strip (`Live · Locations real · Capacities simulated`) + `Legend` popover button, plus merged floating `Demo` pill (title, 1–4 progress dots, Pause, Step, Exit) clear of zoom controls.

@@ -72,3 +72,6 @@ Every message includes `type` and `server_time` (ISO-8601).
 
 ### `pre_alert` (DPDP-minimized)
 Strictly 5 keys in `payload`: `case_type`, `severity`, `vitals_summary`, `eta`, `ambulance_id`.
+
+### `POST /scenario`
+Supports `type`: `"flood" | "traffic" | "hospital_failure" | "clear" | "reset"`. `"clear"` removes a single active flood (`zone_id`), traffic corridor (`corridor_id`), or restores a failed hospital (`hospital_id`).

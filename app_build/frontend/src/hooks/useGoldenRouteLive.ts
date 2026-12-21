@@ -39,6 +39,8 @@ export interface LiveState {
   ambulances: ActiveAmbulance[]
   activeFloods: string[]
   activeTraffic: string[]
+  failedHospitals: string[]
+  loading: boolean
   freshness: FreshnessState
   snapshotSavedAt: string | null
   serverTime: string | null
@@ -54,6 +56,8 @@ export function useGoldenRouteLive(caseType: CaseType) {
     ambulances: [],
     activeFloods: [],
     activeTraffic: [],
+    failedHospitals: [],
+    loading: true,
     freshness: 'estimated',
     snapshotSavedAt: null,
     serverTime: null,
@@ -64,28 +68,34 @@ export function useGoldenRouteLive(caseType: CaseType) {
   })
   const wsRef = useRef<WebSocket | null>(null)
   const retryRef = useRef(0)
+  const caseTypeRef = useRef<CaseType>(caseType)
+  caseTypeRef.current = caseType
 
   const fetchHospitals = useCallback(async (ct: CaseType) => {
     try {
       const resp = await fetch(`${API_URL}/hospitals?case_type=${ct}`)
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
       const data = (await resp.json()) as RankedHospital[]
-      await saveSnapshot(data)
       setState((prev) => ({
         ...prev,
         hospitals: data,
+        loading: false,
         freshness: 'live',
         snapshotSavedAt: new Date().toISOString(),
       }))
+      void saveSnapshot(data)
     } catch {
       const cached = await loadSnapshot()
       if (cached) {
         setState((prev) => ({
           ...prev,
           hospitals: cached.hospitals,
+          loading: false,
           freshness: 'cached',
           snapshotSavedAt: cached.savedAt,
         }))
+      } else {
+        setState((prev) => ({ ...prev, loading: false }))
       }
     }
   }, [])
@@ -119,18 +129,19 @@ export function useGoldenRouteLive(caseType: CaseType) {
               ...prev,
               activeFloods: (msg.active_floods as string[]) ?? [],
               activeTraffic: (msg.active_traffic as string[]) ?? [],
+              failedHospitals: (msg.failed_hospitals as string[]) ?? [],
               ambulances: (msg.ambulances as ActiveAmbulance[]) ?? [],
               serverTime,
               freshness: 'live',
             }))
-            void fetchHospitals(caseType)
+            void fetchHospitals(caseTypeRef.current)
           } else if (type === 'ambulance_position') {
             const ambId = msg.ambulance_id as string
             setState((prev) => {
               const existing = prev.ambulances.find((a) => a.ambulance_id === ambId)
               const updated: ActiveAmbulance = {
                 ambulance_id: ambId,
-                case_type: existing?.case_type ?? caseType,
+                case_type: existing?.case_type ?? caseTypeRef.current,
                 severity: existing?.severity ?? 'critical',
                 position: msg.position as ActiveAmbulance['position'],
                 primary: msg.primary as string,
@@ -185,31 +196,50 @@ export function useGoldenRouteLive(caseType: CaseType) {
                 },
               }
             })
-            void fetchHospitals(caseType)
+            void fetchHospitals(caseTypeRef.current)
           } else if (type === 'scenario_applied') {
             const ev = msg.event as string
             const targetId = (msg.target as string) ?? ''
             const targetName = (msg.name as string) ?? targetId
+            const clearedType = msg.cleared_type as string | undefined
             setState((prev) => {
               let nextFloods = prev.activeFloods
               let nextTraffic = prev.activeTraffic
+              let nextFailed = prev.failedHospitals
+              let toastMsg = `Scenario updated: ${targetName}`
+
               if (ev === 'flood' && targetId && !nextFloods.includes(targetId)) {
                 nextFloods = [...nextFloods, targetId]
+                toastMsg = `Flood active: ${targetName}`
               } else if (ev === 'traffic' && targetId && !nextTraffic.includes(targetId)) {
                 nextTraffic = [...nextTraffic, targetId]
+                toastMsg = `Peak traffic: ${targetName}`
+              } else if (ev === 'hospital_failure' && targetId) {
+                if (!nextFailed.includes(targetId)) nextFailed = [...nextFailed, targetId]
+                toastMsg = `Hospital failure: ${targetName}`
+              } else if (ev === 'clear') {
+                if (clearedType === 'flood') nextFloods = nextFloods.filter((f) => f !== targetId)
+                if (clearedType === 'traffic') nextTraffic = nextTraffic.filter((t) => t !== targetId)
+                if (clearedType === 'hospital_failure') {
+                  nextFailed = nextFailed.filter((h) => h !== targetId)
+                }
+                toastMsg = `Cleared: ${targetName}`
               } else if (ev === 'reset') {
                 nextFloods = []
                 nextTraffic = []
+                nextFailed = []
+                toastMsg = 'Simulation reset to baseline'
               }
               return {
                 ...prev,
                 activeFloods: nextFloods,
                 activeTraffic: nextTraffic,
-                toast: `Scenario: ${ev} (${targetName})`,
+                failedHospitals: nextFailed,
+                toast: toastMsg,
                 serverTime,
               }
             })
-            void fetchHospitals(caseType)
+            void fetchHospitals(caseTypeRef.current)
           } else if (type === 'pre_alert') {
             setState((prev) => ({
               ...prev,
@@ -240,53 +270,57 @@ export function useGoldenRouteLive(caseType: CaseType) {
       if (timer) window.clearTimeout(timer)
       wsRef.current?.close()
     }
-  }, [caseType, fetchHospitals])
+  }, [fetchHospitals])
 
-  const dispatchTestIncident = useCallback(async () => {
-    const resp = await fetch(`${API_URL}/incident`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        case_type: caseType,
-        severity: 'critical',
-        location: { lat: 19.0176, lon: 72.8562 },
-        vitals_summary: 'BP 92/60, SpO2 91%, HR 114',
-      }),
-    })
-    if (!resp.ok) return
-    const data = (await resp.json()) as IncidentResponse
-    setState((prev) => ({
-      ...prev,
-      hospitals: data.ranked_hospitals,
-      lastIncident: data,
-      latestPreAlert: data.pre_alert,
-      toast: data.advisory_note,
-      ambulances: [
-        ...prev.ambulances.filter((a) => a.ambulance_id !== data.ambulance_id),
-        {
-          ambulance_id: data.ambulance_id,
-          case_type: data.case_type,
-          severity: data.severity,
-          position: { lat: 19.0176, lon: 72.8562 },
-          primary: data.primary_hospital_id,
-          backup: data.backup_hospital_id,
-          primary_route: data.primary_route,
-          backup_route: data.backup_route,
-          eta_minutes: data.pre_alert.eta,
-          eta_low: data.eta_low,
-          eta_high: data.eta_high,
-          heading_deg: data.heading_deg,
-          remaining_distance_m: data.remaining_distance_m,
-          next_step: data.next_step,
-          decision_point: data.decision_point,
-        },
-      ],
-    }))
-  }, [caseType])
+  const dispatchTestIncident = useCallback(
+    async (overrideCaseType?: CaseType) => {
+      const ct = overrideCaseType ?? caseTypeRef.current
+      const resp = await fetch(`${API_URL}/incident`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          case_type: ct,
+          severity: 'critical',
+          location: { lat: 19.0176, lon: 72.8562 },
+          vitals_summary: 'BP 92/60, SpO2 91%, HR 114',
+        }),
+      })
+      if (!resp.ok) return null
+      const data = (await resp.json()) as IncidentResponse
+      setState((prev) => ({
+        ...prev,
+        hospitals: data.ranked_hospitals,
+        lastIncident: data,
+        latestPreAlert: data.pre_alert,
+        toast: data.advisory_note,
+        ambulances: [
+          {
+            ambulance_id: data.ambulance_id,
+            case_type: data.case_type,
+            severity: data.severity,
+            position: { lat: 19.0176, lon: 72.8562 },
+            primary: data.primary_hospital_id,
+            backup: data.backup_hospital_id,
+            primary_route: data.primary_route,
+            backup_route: data.backup_route,
+            eta_minutes: data.pre_alert.eta,
+            eta_low: data.eta_low,
+            eta_high: data.eta_high,
+            heading_deg: data.heading_deg,
+            remaining_distance_m: data.remaining_distance_m,
+            next_step: data.next_step,
+            decision_point: data.decision_point,
+          },
+        ],
+      }))
+      return data
+    },
+    [],
+  )
 
   const triggerScenario = useCallback(
     async (
-      type: 'flood' | 'traffic' | 'hospital_failure' | 'reset',
+      type: 'flood' | 'traffic' | 'hospital_failure' | 'clear' | 'reset',
       params: Record<string, unknown> = {},
     ) => {
       const resp = await fetch(`${API_URL}/scenario`, {
@@ -299,26 +333,44 @@ export function useGoldenRouteLive(caseType: CaseType) {
       setState((prev) => {
         let nextFloods = prev.activeFloods
         let nextTraffic = prev.activeTraffic
+        let nextFailed = prev.failedHospitals
         if (type === 'flood' && typeof params.zone_id === 'string') {
           if (!nextFloods.includes(params.zone_id)) nextFloods = [...nextFloods, params.zone_id]
         } else if (type === 'traffic' && typeof params.corridor_id === 'string') {
           if (!nextTraffic.includes(params.corridor_id)) {
             nextTraffic = [...nextTraffic, params.corridor_id]
           }
+        } else if (type === 'hospital_failure' && typeof params.hospital_id === 'string') {
+          if (!nextFailed.includes(params.hospital_id)) {
+            nextFailed = [...nextFailed, params.hospital_id]
+          }
+        } else if (type === 'clear') {
+          const et = params.event_type
+          const tgt = params.target
+          if (et === 'flood' && typeof tgt === 'string') {
+            nextFloods = nextFloods.filter((f) => f !== tgt)
+          } else if (et === 'traffic' && typeof tgt === 'string') {
+            nextTraffic = nextTraffic.filter((t) => t !== tgt)
+          } else if (et === 'hospital_failure' && typeof tgt === 'string') {
+            nextFailed = nextFailed.filter((h) => h !== tgt)
+          }
         } else if (type === 'reset') {
           nextFloods = []
           nextTraffic = []
+          nextFailed = []
         }
         return {
           ...prev,
           activeFloods: nextFloods,
           activeTraffic: nextTraffic,
+          failedHospitals: nextFailed,
           ambulances: type === 'reset' ? [] : prev.ambulances,
+          latestPreAlert: type === 'reset' ? null : prev.latestPreAlert,
         }
       })
-      await fetchHospitals(caseType)
+      await fetchHospitals(caseTypeRef.current)
     },
-    [caseType, fetchHospitals],
+    [fetchHospitals],
   )
 
   const fetchRun = useCallback(async (seed: number): Promise<RunComparison | null> => {

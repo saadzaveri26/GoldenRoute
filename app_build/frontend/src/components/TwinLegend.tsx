@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { HelpCircle, X } from 'lucide-react'
 import type { FreshnessState } from '../types/goldenroute'
 
 interface TwinLegendProps {
@@ -13,16 +15,63 @@ export function TwinLegend({
   realismOn,
   realismAttribution,
 }: TwinLegendProps) {
+  const [open, setOpen] = useState(false)
   const savedLabel = snapshotSavedAt
     ? new Date(snapshotSavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     : null
 
   return (
-    <div className="pointer-events-auto rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-slate-200 shadow-lg">
-      <div className="flex flex-wrap items-center gap-4">
-        <div className="flex items-center gap-1.5">
+    <div className="relative pointer-events-auto">
+      {open && (
+        <div
+          role="dialog"
+          aria-label="Map legend"
+          className="animate-panel-enter absolute bottom-11 left-0 w-72 rounded-xl border border-slate-700 bg-slate-900/95 p-3.5 text-xs text-slate-200 shadow-2xl backdrop-blur-sm"
+        >
+          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+            <span className="font-semibold text-white">Twin Legend</span>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Close legend"
+              className="rounded p-0.5 text-slate-300 hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-400"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <ul className="mt-2.5 space-y-2 text-xs text-slate-300">
+            <li>
+              <strong className="text-white">Tower height:</strong> Arrival readiness P(ready)
+            </li>
+            <li>
+              <strong className="text-white">Upper spire cap:</strong> Confidence band (wider =
+              older or missing data)
+            </li>
+            <li>
+              <strong className="text-white">White ring:</strong> Hospital has no live feed
+            </li>
+            <li>
+              <strong className="text-white">Solid amber / dashed blue:</strong> Primary / backup
+              corridor
+            </li>
+          </ul>
+          <div className="mt-2.5 border-t border-slate-800 pt-2 text-[11px] text-slate-400">
+            {realismOn ? (
+              <span className="text-sky-300">
+                Google Photorealistic 3D Tiles (third-party imagery)
+                {realismAttribution ? ` · ${realismAttribution}` : ' · Google'}
+              </span>
+            ) : (
+              <span>Basemap: CARTO Dark Matter (CC BY 4.0) · OpenStreetMap contributors</span>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="flex items-center gap-3 rounded-lg border border-slate-700/80 bg-slate-900/95 px-3 py-1.5 text-xs text-slate-200 shadow-lg backdrop-blur-sm">
+        <span className="inline-flex items-center gap-1.5">
           <span
-            className={`inline-block h-2.5 w-2.5 rounded-full ${
+            className={`inline-block h-2 w-2 rounded-full ${
               freshness === 'live'
                 ? 'bg-emerald-400'
                 : freshness === 'cached'
@@ -32,34 +81,28 @@ export function TwinLegend({
           />
           <span className="font-medium capitalize">{freshness}</span>
           {freshness === 'cached' && savedLabel && (
-            <span className="font-mono text-[11px] text-amber-300">
-              (snapshot {savedLabel})
-            </span>
+            <span className="tabular-nums text-amber-300">({savedLabel})</span>
           )}
-        </div>
+        </span>
 
-        <span className="text-slate-500">|</span>
+        <span className="text-slate-600">·</span>
 
-        <div>
-          Locations: <strong className="text-slate-100">real</strong> · Capacities:{' '}
+        <span>
+          Locations <strong className="text-white">real</strong> · Capacities{' '}
           <strong className="text-amber-300">simulated</strong>
-        </div>
+        </span>
 
-        <span className="text-slate-500">|</span>
-
-        <div className="flex items-center gap-3 text-[11px] text-slate-300">
-          <span>Tower height = P(ready)</span>
-          <span>Translucent cap = uncertainty</span>
-          <span>White ring = no live feed</span>
-        </div>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          title="Show map legend and attribution"
+          className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-xs font-medium text-slate-200 hover:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400"
+        >
+          <HelpCircle className="h-3 w-3" />
+          <span>Legend</span>
+        </button>
       </div>
-
-      {realismOn && (
-        <div className="mt-1.5 border-t border-slate-800 pt-1.5 text-[11px] text-sky-300">
-          <strong>Google Photorealistic 3D Tiles (third-party imagery)</strong>
-          {realismAttribution ? ` · ${realismAttribution}` : ' · Google'}
-        </div>
-      )}
     </div>
   )
 }

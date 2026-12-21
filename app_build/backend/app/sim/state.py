@@ -113,6 +113,7 @@ class SimulationManager:
         self.hospitals: dict[str, HospitalState] = {}
         self.active_floods: set[str] = set()
         self.active_traffic: set[str] = set()
+        self.failed_hospitals: set[str] = set()
         self.ambulances: dict[str, ActiveAmbulance] = {}
         self._ambulance_seq = 0
         self.snapshot_version = 1
@@ -126,6 +127,7 @@ class SimulationManager:
         self.hospitals = {h.hospital_id: h for h in states}
         self.active_floods.clear()
         self.active_traffic.clear()
+        self.failed_hospitals.clear()
         self.ambulances.clear()
         self._ambulance_seq = 0
         self.routing.clear_cache()
@@ -354,6 +356,7 @@ class SimulationManager:
                 updated.resources.ct = False
                 updated.resources.cath_lab = False
                 self.hospitals[hospital_id] = updated
+                self.failed_hospitals.add(hospital_id)
                 self.snapshot_version += 1
 
                 events.append(
@@ -370,6 +373,53 @@ class SimulationManager:
                         "type": "hospital_update",
                         "server_time": now_iso,
                         "hospital": updated.model_dump(mode="json"),
+                    }
+                )
+
+        elif req.type == "clear":
+            event_type = str(req.params.get("event_type", ""))
+            target = str(req.params.get("target", ""))
+            if event_type == "flood" and target in self.active_floods:
+                self.active_floods.discard(target)
+                self.snapshot_version += 1
+                events.append(
+                    {
+                        "type": "scenario_applied",
+                        "server_time": now_iso,
+                        "event": "clear",
+                        "cleared_type": "flood",
+                        "target": target,
+                        "name": MUMBAI_FLOOD_ZONES[target].name if target in MUMBAI_FLOOD_ZONES else target,
+                    }
+                )
+            elif event_type == "traffic" and target in self.active_traffic:
+                self.active_traffic.discard(target)
+                self.snapshot_version += 1
+                events.append(
+                    {
+                        "type": "scenario_applied",
+                        "server_time": now_iso,
+                        "event": "clear",
+                        "cleared_type": "traffic",
+                        "target": target,
+                        "name": MUMBAI_CORRIDORS[target].name if target in MUMBAI_CORRIDORS else target,
+                    }
+                )
+            elif event_type == "hospital_failure" and target in self.failed_hospitals:
+                baseline = generate_hospital_states(seed=self.seed, at_time=self.sim_time)
+                restored = next((h for h in baseline if h.hospital_id == target), None)
+                if restored is not None:
+                    self.hospitals[target] = restored
+                self.failed_hospitals.discard(target)
+                self.snapshot_version += 1
+                events.append(
+                    {
+                        "type": "scenario_applied",
+                        "server_time": now_iso,
+                        "event": "clear",
+                        "cleared_type": "hospital_failure",
+                        "target": target,
+                        "name": restored.name if restored else target,
                     }
                 )
 
@@ -484,6 +534,8 @@ class SimulationManager:
             "snapshot_version": self.snapshot_version,
             "active_floods": sorted(self.active_floods),
             "active_traffic": sorted(self.active_traffic),
+            "failed_hospitals": sorted(self.failed_hospitals),
+            "failed_hospitals": sorted(self.failed_hospitals),
             "hospitals": [h.model_dump(mode="json") for h in self.hospitals.values()],
             "ambulances": [
                 {
@@ -518,6 +570,8 @@ class SimulationManager:
             "freshness": "live",
             "active_floods": sorted(self.active_floods),
             "active_traffic": sorted(self.active_traffic),
+            "failed_hospitals": sorted(self.failed_hospitals),
+            "failed_hospitals": sorted(self.failed_hospitals),
             "hospitals": [h.model_dump(mode="json") for h in self.hospitals.values()],
         }
 

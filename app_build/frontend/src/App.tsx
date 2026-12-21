@@ -3,12 +3,14 @@ import { Activity, Ambulance, BellRing, GitCompare, PlayCircle } from 'lucide-re
 import { CameraModeSwitcher } from './components/CameraModeSwitcher'
 import { ComparePanel } from './components/ComparePanel'
 import { DemoBar } from './components/DemoBar'
+import { ActiveScenarioChips, EventsStrip } from './components/EventsStrip'
 import { HospitalDetailPanel } from './components/HospitalDetailPanel'
 import { MumbaiTwinMap } from './components/MumbaiTwinMap'
 import { PreAlertCard } from './components/PreAlertCard'
-import { ScenarioPanel } from './components/ScenarioPanel'
+import { RecommendationCard } from './components/RecommendationCard'
 import { TurnByTurnBanner } from './components/TurnByTurnBanner'
 import { TwinLegend } from './components/TwinLegend'
+import { CASE_OPTIONS } from './data/caseConfig'
 import {
   DEMO_SCRIPT,
   OFFLINE_DEMO_HOSPITALS,
@@ -25,21 +27,15 @@ import type {
   RerouteEvent,
 } from './types/goldenroute'
 
-const CASE_TYPES: { value: CaseType; label: string }[] = [
-  { value: 'stroke', label: 'Stroke' },
-  { value: 'cardiac', label: 'Cardiac (STEMI)' },
-  { value: 'trauma', label: 'Major Trauma' },
-  { value: 'obstetric', label: 'Obstetric' },
-]
-
 const GOOGLE_MAPS_API_KEY =
   (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() ?? ''
 
 export function App() {
   const [caseType, setCaseType] = useState<CaseType>('stroke')
   const [selectedHospital, setSelectedHospital] = useState<RankedHospital | null>(null)
+  const [compareOpen, setCompareOpen] = useState(false)
   const [compareRun, setCompareRun] = useState<RunComparison | null>(null)
-  const [showPreAlert, setShowPreAlert] = useState(true)
+  const [showPreAlert, setShowPreAlert] = useState(false)
 
   // Realism mode state (default OFF)
   const [realismOn, setRealismOn] = useState(false)
@@ -68,13 +64,80 @@ export function App() {
   const activeAmb = ambulances[0] ?? null
   const primaryId = activeAmb?.primary ?? hospitals[0]?.hospital.hospital_id ?? null
   const backupId = activeAmb?.backup ?? hospitals[1]?.hospital.hospital_id ?? null
-  const topHospital = hospitals[0] ?? null
-  const destinationHospital =
-    hospitals.find((h) => h.hospital.hospital_id === primaryId) ?? topHospital
-  const primaryHospitalName = destinationHospital?.hospital.name ?? 'Receiving Hospital'
+  const primaryHospital =
+    hospitals.find((h) => h.hospital.hospital_id === primaryId) ?? hospitals[0] ?? null
+  const backupHospital =
+    hospitals.find((h) => h.hospital.hospital_id === backupId) ?? hospitals[1] ?? null
+  const primaryHospitalName = primaryHospital?.hospital.name ?? 'Receiving Hospital'
 
   const camera = useCameraMode(activeAmb)
   const prevCameraModeRef = useRef<CameraMode>('overview')
+
+  // Case-type sync: switching case type updates active incident & pre-alert to match
+  const handleCaseTypeChange = useCallback(
+    async (nextCase: CaseType) => {
+      setCaseType(nextCase)
+      if (offlinePreAlert) {
+        setOfflinePreAlert({ ...offlinePreAlert, case_type: nextCase })
+      }
+      if (offlineAmbulance) {
+        setOfflineAmbulance({ ...offlineAmbulance, case_type: nextCase })
+      }
+      if (live.ambulances.length > 0 && live.freshness === 'live') {
+        await live.dispatchTestIncident(nextCase)
+      }
+    },
+    [live, offlineAmbulance, offlinePreAlert],
+  )
+
+  const handleDispatch = useCallback(async () => {
+    const res = await live.dispatchTestIncident(caseType)
+    if (res) {
+      setShowPreAlert(true)
+    } else if (hospitals.length > 0) {
+      // Offline fallback dispatch if backend is stopped
+      const p = hospitals[0]
+      const b = hospitals[1] ?? null
+      setOfflineAmbulance({
+        ambulance_id: 'amb-001',
+        case_type: caseType,
+        severity: 'critical',
+        position: { lat: 19.0176, lon: 72.8562 },
+        primary: p.hospital.hospital_id,
+        backup: b?.hospital.hospital_id ?? null,
+        primary_route: [
+          [72.8562, 19.0176],
+          [p.hospital.location.lon, p.hospital.location.lat],
+        ],
+        backup_route: b
+          ? [
+              [72.8562, 19.0176],
+              [b.hospital.location.lon, b.hospital.location.lat],
+            ]
+          : [],
+        eta_minutes: p.eta_mid,
+        eta_low: p.eta_low,
+        eta_high: p.eta_high,
+        heading_deg: 315,
+        remaining_distance_m: 2800,
+        next_step: {
+          instruction: 'Proceed on recommended corridor in 300 m',
+          street: 'Dr Ambedkar Road',
+          distance_m: 300,
+          maneuver_type: 'depart',
+          bearing_after: 315,
+        },
+      })
+      setOfflinePreAlert({
+        case_type: caseType,
+        severity: 'critical',
+        vitals_summary: 'BP 92/60, SpO2 91%, HR 114',
+        eta: Math.round(p.eta_mid),
+        ambulance_id: 'amb-001',
+      })
+      setShowPreAlert(true)
+    }
+  }, [caseType, hospitals, live])
 
   // Reroute moment: ease camera out to show both routes, hold banner 4s, then restore mode
   useEffect(() => {
@@ -152,8 +215,9 @@ export function App() {
       if (backendOnline) {
         if (step.action === 'incident') {
           await live.triggerScenario('reset', { seed: 42 })
-          await live.dispatchTestIncident()
-          setCompareRun(null)
+          await live.dispatchTestIncident(caseType)
+          setShowPreAlert(true)
+          setCompareOpen(false)
           camera.switchMode('follow')
         } else if (step.action === 'flood') {
           await live.triggerScenario('flood', { zone_id: 'hindmata' })
@@ -161,7 +225,8 @@ export function App() {
           await live.triggerScenario('hospital_failure', {})
         } else if (step.action === 'compare') {
           const run = await live.fetchRun(42)
-          setCompareRun(run ?? OFFLINE_RUN_42)
+          setCompareRun(run)
+          setCompareOpen(true)
         }
         return
       }
@@ -171,7 +236,7 @@ export function App() {
       if (step.action === 'incident') {
         setOfflineFloods([])
         setOfflineReroute(null)
-        setCompareRun(null)
+        setCompareOpen(false)
         const route: [number, number][] = [
           [72.8562, 19.0176],
           [72.8475, 19.0255],
@@ -179,7 +244,7 @@ export function App() {
         ]
         setOfflineAmbulance({
           ambulance_id: 'amb-001',
-          case_type: 'stroke',
+          case_type: caseType,
           severity: 'critical',
           position: { lat: 19.0176, lon: 72.8562 },
           primary: 'hosp_hinduja_mahim',
@@ -204,12 +269,13 @@ export function App() {
           },
         })
         setOfflinePreAlert({
-          case_type: 'stroke',
+          case_type: caseType,
           severity: 'critical',
           vitals_summary: 'BP 92/60, SpO2 91%, HR 114',
           eta: 13,
           ambulance_id: 'amb-001',
         })
+        setShowPreAlert(true)
         camera.switchMode('follow')
       } else if (step.action === 'flood') {
         setOfflineFloods(['hindmata'])
@@ -258,7 +324,7 @@ export function App() {
           started_at: Date.now(),
         })
         setOfflinePreAlert({
-          case_type: 'stroke',
+          case_type: caseType,
           severity: 'critical',
           vitals_summary: 'BP 92/60, SpO2 91%, HR 114',
           eta: 16.5,
@@ -266,13 +332,13 @@ export function App() {
         })
       } else if (step.action === 'compare') {
         setCompareRun(OFFLINE_RUN_42)
+        setCompareOpen(true)
       }
     },
-    [live, camera],
+    [live, camera, caseType],
   )
 
   const startDemo = () => {
-    setCaseType('stroke')
     setDemoActive(true)
     setDemoPaused(false)
     setDemoStep(0)
@@ -289,7 +355,8 @@ export function App() {
     setOfflineFloods([])
     setOfflinePreAlert(null)
     setOfflineReroute(null)
-    setCompareRun(null)
+    setCompareOpen(false)
+    setShowPreAlert(false)
     camera.switchMode('overview')
   }
 
@@ -328,12 +395,13 @@ export function App() {
   }, [demoActive, stepForward])
 
   const toggleCompare = async () => {
-    if (compareRun) {
-      setCompareRun(null)
+    if (compareOpen) {
+      setCompareOpen(false)
       return
     }
     const run = await live.fetchRun(42)
-    setCompareRun(run ?? OFFLINE_RUN_42)
+    setCompareRun(run)
+    setCompareOpen(true)
   }
 
   return (
@@ -357,44 +425,50 @@ export function App() {
         onRealismLowFps={() => setRealismLowFpsOffer(true)}
       />
 
-      {/* Top control bar */}
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 p-4">
-        <div className="pointer-events-auto flex items-center gap-3 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 shadow-lg">
+      {/* Slim Top Bar */}
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+        {/* Left: Product name + 1 subtitle */}
+        <div className="pointer-events-auto flex items-center gap-2.5 rounded-xl border border-slate-700/80 bg-slate-900/95 px-3.5 py-2 shadow-lg backdrop-blur-sm">
           <Activity className="h-5 w-5 text-amber-400" />
           <div>
-            <h1 className="text-sm font-semibold tracking-tight text-slate-50">
-              GoldenRoute Mumbai
+            <h1 className="text-sm font-semibold leading-none tracking-tight text-white">
+              GoldenRoute
             </h1>
-            <p className="text-[11px] text-slate-400">
-              Advisory readiness ranking · {hospitals.length} hospitals
+            <p className="mt-1 text-[11px] leading-none text-slate-300">
+              Mumbai Golden-Hour Twin
             </p>
           </div>
         </div>
 
-        <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 p-2 shadow-lg">
+        {/* Middle: Case type selector */}
+        <div className="pointer-events-auto rounded-xl border border-slate-700/80 bg-slate-900/95 p-1 shadow-lg backdrop-blur-sm">
           <label htmlFor="case-type-select" className="sr-only">
             Case type
           </label>
           <select
             id="case-type-select"
             value={caseType}
-            onChange={(e) => setCaseType(e.target.value as CaseType)}
-            className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-slate-100 focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400"
+            onChange={(e) => void handleCaseTypeChange(e.target.value as CaseType)}
+            className="rounded-lg bg-slate-950 px-3 py-1.5 text-xs font-medium text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
           >
-            {CASE_TYPES.map((ct) => (
+            {CASE_OPTIONS.map((ct) => (
               <option key={ct.value} value={ct.value}>
                 {ct.label}
               </option>
             ))}
           </select>
+        </div>
 
+        {/* Right: One filled primary button + secondary controls */}
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/95 p-1.5 shadow-lg backdrop-blur-sm">
           <button
             type="button"
-            onClick={() => void live.dispatchTestIncident()}
-            className="flex items-center gap-1.5 rounded bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400"
+            onClick={() => void handleDispatch()}
+            title="Dispatch a test ambulance incident"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400"
           >
             <Ambulance className="h-3.5 w-3.5" />
-            Dispatch Test Incident
+            <span>Dispatch test incident</span>
           </button>
 
           <CameraModeSwitcher
@@ -403,70 +477,83 @@ export function App() {
             showRecentre={camera.showRecentre}
             realismOn={realismOn}
             onSelectMode={camera.switchMode}
+            onResetView={() => camera.switchMode('overview')}
             onRecentre={camera.recentre}
             onToggleRealism={handleToggleRealism}
           />
 
           <button
             type="button"
-            onClick={() => (demoActive ? stopDemo() : startDemo())}
-            className={`flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-amber-400 ${
-              demoActive
-                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                : 'border-slate-700 bg-slate-950 text-slate-200 hover:border-emerald-400'
-            }`}
-          >
-            <PlayCircle className="h-3.5 w-3.5" />
-            {demoActive ? 'Demo Active' : 'Demo Mode'}
-          </button>
-
-          <button
-            type="button"
             onClick={() => void toggleCompare()}
-            className={`flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-amber-400 ${
-              compareRun
+            title="Compare Nearest vs GoldenRoute"
+            aria-label="Compare mode"
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-amber-400 ${
+              compareOpen
                 ? 'border-amber-400 bg-amber-500/20 text-amber-200'
                 : 'border-slate-700 bg-slate-950 text-slate-200 hover:border-amber-400'
             }`}
           >
             <GitCompare className="h-3.5 w-3.5" />
-            Compare Mode
+            <span className="hidden lg:inline">Compare</span>
           </button>
 
           {activePreAlert && (
             <button
               type="button"
               onClick={() => setShowPreAlert((v) => !v)}
-              className={`flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-amber-400 ${
+              title="Toggle hospital Pre-Alert drawer"
+              aria-label="Toggle Pre-Alert drawer"
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-amber-400 ${
                 showPreAlert
                   ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                   : 'border-slate-700 bg-slate-950 text-slate-200 hover:border-emerald-400'
               }`}
             >
               <BellRing className="h-3.5 w-3.5" />
-              Pre-Alert
+              <span className="hidden lg:inline">Pre-alert</span>
+            </button>
+          )}
+
+          {!demoActive && (
+            <button
+              type="button"
+              onClick={startDemo}
+              title="Start scripted Demo Mode"
+              aria-label="Start Demo Mode"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-amber-400"
+            >
+              <PlayCircle className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Demo</span>
             </button>
           )}
         </div>
       </header>
 
-      {/* Top-center Turn-by-Turn Navigation Banner */}
-      <div className="pointer-events-none absolute inset-x-0 top-20 z-10 flex flex-col items-center gap-2 px-4">
+      {/* Top-center Turn-by-Turn Navigation Banner + Active Scenario Chips */}
+      <div className="pointer-events-none absolute inset-x-0 top-16 z-10 flex flex-col items-center gap-2 px-4 pt-2">
         <TurnByTurnBanner
           ambulance={activeAmb}
-          destination={destinationHospital}
+          destination={primaryHospital}
           rerouteEvent={activeReroute}
           isFreeFly={camera.mode === 'free-fly'}
           onViewReroute={handleViewReroute}
         />
 
+        <ActiveScenarioChips
+          activeFloods={activeFloods}
+          activeTraffic={live.activeTraffic}
+          failedHospitals={live.failedHospitals}
+          hospitals={hospitals}
+          onClear={(et, tgt) => void live.triggerScenario('clear', { event_type: et, target: tgt })}
+        />
+
         {realismNotice && (
-          <div className="pointer-events-auto flex items-center gap-3 rounded-lg border border-sky-500/50 bg-slate-900 px-3 py-1.5 text-xs text-sky-200 shadow-lg">
+          <div className="pointer-events-auto flex items-center gap-3 rounded-lg border border-sky-500/50 bg-slate-900/95 px-3 py-1.5 text-xs text-sky-200 shadow-lg">
             <span>{realismNotice}</span>
             <button
               type="button"
               onClick={() => setRealismNotice(null)}
-              className="text-slate-400 hover:text-slate-100"
+              className="text-slate-300 hover:text-white"
             >
               Dismiss
             </button>
@@ -474,7 +561,7 @@ export function App() {
         )}
 
         {realismLowFpsOffer && realismOn && (
-          <div className="pointer-events-auto flex items-center gap-3 rounded-lg border border-amber-500/60 bg-slate-900 px-3 py-1.5 text-xs text-amber-200 shadow-lg">
+          <div className="pointer-events-auto flex items-center gap-3 rounded-lg border border-amber-500/60 bg-slate-900/95 px-3 py-1.5 text-xs text-amber-200 shadow-lg">
             <span>Frame rate below 30 fps in Realism mode.</span>
             <button
               type="button"
@@ -487,38 +574,35 @@ export function App() {
         )}
       </div>
 
-      {/* Left stack: Recommendation summary + Scenario panel + Toast */}
-      <div className="pointer-events-none absolute left-4 top-24 z-10 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2.5">
-        {topHospital && (
-          <button
-            type="button"
-            onClick={() => setSelectedHospital(topHospital)}
-            className="pointer-events-auto rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-left shadow-lg hover:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400"
-          >
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-300">
-              Recommended Primary
-            </div>
-            <div className="mt-0.5 text-sm font-semibold text-slate-50">
-              {topHospital.hospital.name}
-            </div>
-            <div className="mt-1 text-xs text-slate-300">{topHospital.explanation}</div>
-          </button>
-        )}
+      {/* Left rail: Single Recommendation card + Compact Events strip + Toast (bottom sheet on mobile) */}
+      <div className="pointer-events-none absolute left-4 top-20 z-10 flex w-[360px] max-w-[calc(100vw-2rem)] flex-col gap-2 max-md:inset-x-3 max-md:bottom-14 max-md:top-auto max-md:w-auto">
+        <RecommendationCard
+          primary={primaryHospital}
+          backup={backupHospital}
+          loading={live.loading}
+          hasActiveIncident={Boolean(activeAmb)}
+          onSelectPrimary={setSelectedHospital}
+        />
 
-        <ScenarioPanel
+        <EventsStrip
           activeFloods={activeFloods}
           activeTraffic={live.activeTraffic}
+          failedHospitals={live.failedHospitals}
           primaryHospitalId={primaryId}
           onTrigger={(type, params) => void live.triggerScenario(type, params)}
         />
 
         {live.toast && (
-          <div className="pointer-events-auto flex items-start justify-between gap-2 rounded-lg border border-amber-500/40 bg-slate-900 px-3 py-2 text-xs text-amber-200 shadow-lg">
+          <div
+            role="status"
+            aria-live="polite"
+            className="animate-panel-enter pointer-events-auto flex items-start justify-between gap-2 rounded-lg border border-amber-500/40 bg-slate-900/95 px-3 py-2 text-xs text-amber-200 shadow-lg"
+          >
             <span>{live.toast}</span>
             <button
               type="button"
               onClick={live.clearToast}
-              className="text-slate-400 hover:text-slate-100"
+              className="text-slate-300 hover:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
             >
               Dismiss
             </button>
@@ -526,8 +610,8 @@ export function App() {
         )}
       </div>
 
-      {/* Right stack: Pre-Alert, Compare Mode, or Selected Hospital Panel */}
-      <div className="pointer-events-none absolute right-4 top-24 z-10 flex max-h-[calc(100vh-8rem)] flex-col gap-2.5 overflow-y-auto">
+      {/* Right rail: Pre-Alert drawer, Compare panel, or Selected Hospital detail */}
+      <div className="pointer-events-none absolute right-4 top-20 z-10 flex max-h-[calc(100vh-8rem)] w-[380px] max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto">
         {showPreAlert && activePreAlert && (
           <PreAlertCard
             preAlert={activePreAlert}
@@ -535,8 +619,8 @@ export function App() {
             onClose={() => setShowPreAlert(false)}
           />
         )}
-        {compareRun && (
-          <ComparePanel run={compareRun} onClose={() => setCompareRun(null)} />
+        {compareOpen && (
+          <ComparePanel run={compareRun} onClose={() => setCompareOpen(false)} />
         )}
         {selectedHospital && (
           <HospitalDetailPanel
@@ -548,7 +632,7 @@ export function App() {
         )}
       </div>
 
-      {/* Bottom bar: Legend + Demo Mode controls */}
+      {/* Bottom bar: Slim status strip + Legend popover on left; Demo pill clear of zoom controls */}
       <footer className="pointer-events-none absolute inset-x-4 bottom-4 z-10 flex flex-wrap items-end justify-between gap-3">
         <TwinLegend
           freshness={live.freshness}
@@ -556,14 +640,16 @@ export function App() {
           realismOn={realismOn}
           realismAttribution={realismAttribution}
         />
-        <DemoBar
-          active={demoActive}
-          paused={demoPaused}
-          stepIndex={demoStep}
-          onTogglePause={() => setDemoPaused((p) => !p)}
-          onStep={stepForward}
-          onStop={stopDemo}
-        />
+        <div className="mr-12">
+          <DemoBar
+            active={demoActive}
+            paused={demoPaused}
+            stepIndex={demoStep}
+            onTogglePause={() => setDemoPaused((p) => !p)}
+            onStep={stepForward}
+            onStop={stopDemo}
+          />
+        </div>
       </footer>
     </main>
   )
