@@ -7,7 +7,6 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${ROOT_DIR}/deploy/osrm-data"
 OSRM_IMAGE="ghcr.io/project-osrm/osrm-backend:v5.27.1"
-OSMIUM_IMAGE="iboates/osmium:latest"
 PBF_URL="https://download.geofabrik.de/asia/india/western-zone-latest.osm.pbf"
 
 # Bounding box covering Mumbai island, suburbs, Thane, and Navi Mumbai
@@ -21,8 +20,8 @@ if [[ ! -f "${OUT_DIR}/western-zone-latest.osm.pbf" ]]; then
 fi
 
 echo "==> Cropping to Mumbai/Thane/Navi Mumbai bbox (${BBOX})..."
-docker run --rm -v "${OUT_DIR}:/data" "${OSMIUM_IMAGE}" \
-  osmium extract -b "${BBOX}" /data/western-zone-latest.osm.pbf -O -o /data/mumbai-latest.osm.pbf
+docker run --rm -v "${OUT_DIR}:/data" debian:bookworm-slim bash -c \
+  "apt-get update -qq && apt-get install -y -qq --no-install-recommends osmium-tool >/dev/null && osmium extract -b ${BBOX} /data/western-zone-latest.osm.pbf -O -o /data/mumbai-latest.osm.pbf"
 
 echo "==> Running osrm-extract (car profile)..."
 docker run --rm -t -v "${OUT_DIR}:/data" "${OSRM_IMAGE}" \

@@ -1,7 +1,7 @@
 # GoldenRoute Progress
 
 ## Current Status
-- M9 (Deployment) complete. Ready for AWS EC2 `t3.small` deployment.
+- M10 (Live AWS EC2 deployment) complete and verified at `https://56-244-0-152.sslip.io`.
 
 ## Milestones
 
@@ -51,6 +51,14 @@
 - [x] `docs/deployment.md` runbook (AWS Console, DuckDNS/sslip.io, Budgets, troubleshooting, teardown)
 - [x] Local verification (Docker Compose / tests / frontend build), update `tech_stack.md` & `progress.md`, push
 
+### M10: Live Deployment (AWS EC2 ap-south-1)
+- [x] Step 1: Pre-flight checks (IAM identity, `ap-south-1`, existing `Project=GoldenRoute` resources, local tools, `.env.production`, OSRM data)
+- [x] Step 2: Print plan and wait for user `"approve"`
+- [x] Step 3: Create key pair, security group, `t3.small` EC2 (IMDSv2, encrypted 20 GB gp3), Elastic IP, `sslip.io` domain, AWS Budget, and `deploy/aws-state.json`
+- [x] Step 4: Server setup and deploy (`server_setup.sh` + `deploy.sh`)
+- [x] Step 5: Verify (`smoke_test.sh`, `docker stats`, `free -m`, `df -h`, `wss://`, closed DB/OSRM ports, browser check)
+- [x] Step 6: Create `aws_teardown.sh`, `update_ssh_ip.sh`, `aws_stop.sh`, `aws_start.sh` + final report
+
 ### M6: Scenario Panel & Compare Mode
 - [x] Scenario panel (flood, traffic, hospital failure, reset)
 - [x] Compare mode (nearest vs readiness)
@@ -81,3 +89,4 @@
 - M5b: Added OSRM steps & maneuver instruction formatter (`routing/instructions.py`), enriched WS `ambulance_position` & `recommendation_changed`, `useCameraMode`, `CameraModeSwitcher`, `TurnByTurnBanner`, Reroute Moment animation, Standard 3D extruded buildings, Realism mode (`Tile3DLayer` + `Tiles3DLoader` with fallback & <30fps guard), `DESIGN.md`, spike/critique/audit docs; 25/25 backend tests and `npm run build` pass.
 - M5c: Redesigned UI with CARTO Dark Matter vector basemap, fixed 3D tower confidence-spire rendering & dashed backup routes (`@deck.gl/extensions`), unified `caseConfig.ts` & scenario `clear` endpoint, `RecommendationCard`, `EventsStrip`, `PreAlertCard` drawer with readiness ring, `TwinLegend` popover, merged `DemoBar`, `Plus Jakarta Sans` + `JetBrains Mono`, before/after screenshots & critique/audit reports; 27/27 backend tests and `npm run build` pass.
 - M9: Added single-server AWS EC2 (`t3.small`) deployment stack (`docker-compose.prod.yml`, `app_build/backend/Dockerfile`, `Caddyfile`, `.env.production.example`), origin-derived prod API/WS URLs, `scripts/deploy/{prepare_osrm,server_setup,deploy,smoke_test}.sh`, and `docs/deployment.md`; omitted Postgres to save RAM; 27/27 backend tests, `npm run build`, and `docker compose config` pass.
+- M10: Provisioned AWS EC2 `t3.small` (`i-0ed75f8c8667fe66f`), encrypted 20 GB `gp3`, Elastic IP (`56.244.0.152`), `goldenroute-sg`, `goldenroute-key`, and `goldenroute-monthly` budget ($25, 80% alert); deployed via `deploy.ps1` to `https://56-244-0-152.sslip.io`; verified HTTPS, `wss://`, real OSRM routing, `~282 MiB` total container RAM, closed internal ports, and added `aws_teardown.sh`/`update_ssh_ip.sh`/`aws_stop.sh`/`aws_start.sh`.

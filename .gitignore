@@ -7,6 +7,7 @@
 # Processed OSRM map extracts (large binary files)
 deploy/osrm-data/*.osm.pbf
 deploy/osrm-data/*.osrm*
+deploy/aws-state.json
 
 # Python
 __pycache__/

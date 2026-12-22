@@ -128,6 +128,15 @@ SSH into the server (`ssh -i ~/.ssh/goldenroute.pem ubuntu@<SERVER_HOST>`), then
 
 ## 8. Teardown (Stop All AWS Charges)
 
+Use the automated teardown script (reads `deploy/aws-state.json` and deletes only GoldenRoute-created resources in order):
+```bash
+bash scripts/deploy/aws_teardown.sh
+```
+Helper scripts for daily use:
+- Stop/start EC2 (keeps Elastic IP attached & preserves URL): `bash scripts/deploy/aws_stop.sh` / `bash scripts/deploy/aws_start.sh`
+- Update SSH IP if your home IP changes: `bash scripts/deploy/update_ssh_ip.sh`
+- Windows one-command redeploy: `powershell -ExecutionPolicy Bypass -File scripts\deploy\deploy.ps1`
+
 1. On the EC2 instance (optional if terminating):
    ```bash
    cd /opt/goldenroute && docker compose -f docker-compose.prod.yml down -v
