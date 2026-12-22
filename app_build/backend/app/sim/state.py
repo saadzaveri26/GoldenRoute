@@ -1,5 +1,7 @@
 import json
 import random
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -106,7 +108,10 @@ def _to_ranked_dto(item: RankedHospital, route: RouteEstimate) -> RankedHospital
 class SimulationManager:
     """In-memory deterministic simulator state for Mumbai hospitals and ambulances."""
 
+    MAX_ACTIVE_AMBULANCES = 20
+
     def __init__(self, seed: int = 42, routing: RoutingService | None = None) -> None:
+        self._lock = threading.RLock()
         self.seed = seed
         self.routing = routing or RoutingService()
         self.sim_time = DEFAULT_TIME
@@ -114,24 +119,26 @@ class SimulationManager:
         self.active_floods: set[str] = set()
         self.active_traffic: set[str] = set()
         self.failed_hospitals: set[str] = set()
-        self.ambulances: dict[str, ActiveAmbulance] = {}
+        self.ambulances: OrderedDict[str, ActiveAmbulance] = OrderedDict()
+        self._runs_cache: OrderedDict[int, dict[str, Any]] = OrderedDict()
         self._ambulance_seq = 0
         self.snapshot_version = 1
         self.reset(seed=seed)
 
     def reset(self, seed: int | None = None) -> None:
-        if seed is not None:
-            self.seed = seed
-        self.sim_time = DEFAULT_TIME
-        states = generate_hospital_states(seed=self.seed, at_time=self.sim_time)
-        self.hospitals = {h.hospital_id: h for h in states}
-        self.active_floods.clear()
-        self.active_traffic.clear()
-        self.failed_hospitals.clear()
-        self.ambulances.clear()
-        self._ambulance_seq = 0
-        self.routing.clear_cache()
-        self.snapshot_version += 1
+        with self._lock:
+            if seed is not None:
+                self.seed = seed
+            self.sim_time = DEFAULT_TIME
+            states = generate_hospital_states(seed=self.seed, at_time=self.sim_time)
+            self.hospitals = {h.hospital_id: h for h in states}
+            self.active_floods.clear()
+            self.active_traffic.clear()
+            self.failed_hospitals.clear()
+            self.ambulances.clear()
+            self._ambulance_seq = 0
+            self.routing.clear_cache()
+            self.snapshot_version += 1
 
     def _evaluate_for_origin(
         self,
@@ -162,9 +169,10 @@ class SimulationManager:
         case_type: CaseType = "stroke",
         origin: GeoLocation | None = None,
     ) -> list[RankedHospitalDTO]:
-        ref_origin = origin or DEFAULT_MUMBAI_ORIGIN
-        ranked, routes = self._evaluate_for_origin(ref_origin, case_type)
-        return [_to_ranked_dto(item, routes[item.hospital.hospital_id]) for item in ranked]
+        with self._lock:
+            ref_origin = origin or DEFAULT_MUMBAI_ORIGIN
+            ranked, routes = self._evaluate_for_origin(ref_origin, case_type)
+            return [_to_ranked_dto(item, routes[item.hospital.hospital_id]) for item in ranked]
 
     def _build_position_event(
         self,
@@ -195,100 +203,107 @@ class SimulationManager:
         return event
 
     def create_incident(self, req: IncidentRequest) -> tuple[IncidentResponse, list[dict[str, Any]]]:
-        self._ambulance_seq += 1
-        amb_id = f"amb-{self._ambulance_seq:03d}"
+        with self._lock:
+            self._ambulance_seq += 1
+            amb_id = f"amb-{self._ambulance_seq:03d}"
 
-        ranked, routes = self._evaluate_for_origin(req.location, req.case_type)
-        selection = select_primary_and_backup(ranked, req.location)
+            ranked, routes = self._evaluate_for_origin(req.location, req.case_type)
+            selection = select_primary_and_backup(ranked, req.location)
 
-        primary_id = selection.primary.hospital.hospital_id
-        backup_id = selection.backup.hospital.hospital_id if selection.backup else None
-        primary_est = routes[primary_id]
-        primary_route = primary_est.coordinates
-        backup_route = routes[backup_id].coordinates if backup_id else []
-        total_dist_m = round(primary_est.distance_km * 1000.0, 1)
-        heading = _heading_at_index(primary_route, 0)
+            primary_id = selection.primary.hospital.hospital_id
+            backup_id = selection.backup.hospital.hospital_id if selection.backup else None
+            primary_est = routes[primary_id]
+            primary_route = primary_est.coordinates
+            backup_route = routes[backup_id].coordinates if backup_id else []
+            total_dist_m = round(primary_est.distance_km * 1000.0, 1)
+            heading = _heading_at_index(primary_route, 0)
 
-        dp_dto = (
-            DecisionPointDTO(
-                location=selection.decision_point.location,
-                progress=selection.decision_point.progress,
-                note=selection.decision_point.note,
+            dp_dto = (
+                DecisionPointDTO(
+                    location=selection.decision_point.location,
+                    progress=selection.decision_point.progress,
+                    note=selection.decision_point.note,
+                )
+                if selection.decision_point
+                else None
             )
-            if selection.decision_point
-            else None
-        )
 
-        amb = ActiveAmbulance(
-            ambulance_id=amb_id,
-            case_type=req.case_type,
-            severity=req.severity,
-            vitals_summary=req.vitals_summary,
-            origin=req.location,
-            position=req.location,
-            route_index=0,
-            primary_route=primary_route,
-            backup_route=backup_route,
-            steps=primary_est.steps,
-            primary_hospital_id=primary_id,
-            backup_hospital_id=backup_id,
-            eta_minutes=selection.primary.eta_mid,
-            eta_low=selection.primary.eta_low,
-            eta_high=selection.primary.eta_high,
-            total_distance_m=total_dist_m,
-            remaining_distance_m=total_dist_m,
-            heading_deg=heading,
-            decision_point=dp_dto,
-        )
-        self.ambulances[amb_id] = amb
-        self.snapshot_version += 1
+            amb = ActiveAmbulance(
+                ambulance_id=amb_id,
+                case_type=req.case_type,
+                severity=req.severity,
+                vitals_summary=req.vitals_summary,
+                origin=req.location,
+                position=req.location,
+                route_index=0,
+                primary_route=primary_route,
+                backup_route=backup_route,
+                steps=primary_est.steps,
+                primary_hospital_id=primary_id,
+                backup_hospital_id=backup_id,
+                eta_minutes=selection.primary.eta_mid,
+                eta_low=selection.primary.eta_low,
+                eta_high=selection.primary.eta_high,
+                total_distance_m=total_dist_m,
+                remaining_distance_m=total_dist_m,
+                heading_deg=heading,
+                decision_point=dp_dto,
+            )
+            self.ambulances[amb_id] = amb
+            if len(self.ambulances) > self.MAX_ACTIVE_AMBULANCES:
+                self.ambulances.popitem(last=False)
+            self.snapshot_version += 1
 
-        pre_alert = PreAlertPayload(
-            case_type=req.case_type,
-            severity=req.severity,
-            vitals_summary=req.vitals_summary,
-            eta=round(selection.primary.eta_mid, 1),
-            ambulance_id=amb_id,
-        )
-        first_step = _step_for_progress(amb.steps, 0, len(primary_route))
+            pre_alert = PreAlertPayload(
+                case_type=req.case_type,
+                severity=req.severity,
+                vitals_summary=req.vitals_summary,
+                eta=round(selection.primary.eta_mid, 1),
+                ambulance_id=amb_id,
+            )
+            first_step = _step_for_progress(amb.steps, 0, len(primary_route))
 
-        response = IncidentResponse(
-            ambulance_id=amb_id,
-            case_type=req.case_type,
-            severity=req.severity,
-            advisory_note=(
-                f"Recommended: {selection.primary.hospital.name} "
-                f"({selection.primary.explanation})"
-            ),
-            primary_hospital_id=primary_id,
-            backup_hospital_id=backup_id,
-            decision_point=dp_dto,
-            primary_route=primary_route,
-            backup_route=backup_route,
-            next_step=first_step,
-            heading_deg=heading,
-            remaining_distance_m=total_dist_m,
-            eta_low=selection.primary.eta_low,
-            eta_high=selection.primary.eta_high,
-            ranked_hospitals=[
-                _to_ranked_dto(item, routes[item.hospital.hospital_id]) for item in ranked
-            ],
-            pre_alert=pre_alert,
-        )
+            response = IncidentResponse(
+                ambulance_id=amb_id,
+                case_type=req.case_type,
+                severity=req.severity,
+                advisory_note=(
+                    f"Recommended: {selection.primary.hospital.name} "
+                    f"({selection.primary.explanation})"
+                ),
+                primary_hospital_id=primary_id,
+                backup_hospital_id=backup_id,
+                decision_point=dp_dto,
+                primary_route=primary_route,
+                backup_route=backup_route,
+                next_step=first_step,
+                heading_deg=heading,
+                remaining_distance_m=total_dist_m,
+                eta_low=selection.primary.eta_low,
+                eta_high=selection.primary.eta_high,
+                ranked_hospitals=[
+                    _to_ranked_dto(item, routes[item.hospital.hospital_id]) for item in ranked
+                ],
+                pre_alert=pre_alert,
+            )
 
-        now_iso = _iso_now()
-        events: list[dict[str, Any]] = [
-            self._build_position_event(amb, now_iso, include_route_geometry=True),
-            {
-                "type": "pre_alert",
-                "server_time": now_iso,
-                "hospital_id": primary_id,
-                "payload": pre_alert.model_dump(),
-            },
-        ]
-        return response, events
+            now_iso = _iso_now()
+            events: list[dict[str, Any]] = [
+                self._build_position_event(amb, now_iso, include_route_geometry=True),
+                {
+                    "type": "pre_alert",
+                    "server_time": now_iso,
+                    "hospital_id": primary_id,
+                    "payload": pre_alert.model_dump(),
+                },
+            ]
+            return response, events
 
     def apply_scenario(self, req: ScenarioRequest) -> list[dict[str, Any]]:
+        with self._lock:
+            return self._apply_scenario_locked(req)
+
+    def _apply_scenario_locked(self, req: ScenarioRequest) -> list[dict[str, Any]]:
         now_iso = _iso_now()
         events: list[dict[str, Any]] = []
 
@@ -500,137 +515,150 @@ class SimulationManager:
 
     def tick(self) -> list[dict[str, Any]]:
         """Advance simulation clock and move active ambulances one step along route."""
-        self.sim_time = self.sim_time + timedelta(seconds=10)
-        now_iso = _iso_now()
-        events: list[dict[str, Any]] = []
+        with self._lock:
+            self.sim_time = self.sim_time + timedelta(seconds=10)
+            now_iso = _iso_now()
+            events: list[dict[str, Any]] = []
 
-        for amb in self.ambulances.values():
-            if amb.primary_route and amb.route_index < len(amb.primary_route) - 1:
-                amb.route_index += 1
-                lon, lat = amb.primary_route[amb.route_index]
-                amb.position = GeoLocation(lat=lat, lon=lon)
-                amb.heading_deg = _heading_at_index(amb.primary_route, amb.route_index)
+            for amb in list(self.ambulances.values()):
+                if amb.primary_route and amb.route_index < len(amb.primary_route) - 1:
+                    amb.route_index += 1
+                    lon, lat = amb.primary_route[amb.route_index]
+                    amb.position = GeoLocation(lat=lat, lon=lon)
+                    amb.heading_deg = _heading_at_index(amb.primary_route, amb.route_index)
 
-                remaining_frac = max(
-                    0.0,
-                    (len(amb.primary_route) - 1 - amb.route_index)
-                    / max(1, len(amb.primary_route) - 1),
-                )
-                amb.eta_minutes = round(max(1.0, amb.eta_minutes * remaining_frac), 2)
-                amb.eta_low = round(max(1.0, amb.eta_low * remaining_frac), 2)
-                amb.eta_high = round(max(amb.eta_low + 0.5, amb.eta_high * remaining_frac), 2)
-                amb.remaining_distance_m = round(amb.total_distance_m * remaining_frac, 1)
+                    remaining_frac = max(
+                        0.0,
+                        (len(amb.primary_route) - 1 - amb.route_index)
+                        / max(1, len(amb.primary_route) - 1),
+                    )
+                    amb.eta_minutes = round(max(1.0, amb.eta_minutes * remaining_frac), 2)
+                    amb.eta_low = round(max(1.0, amb.eta_low * remaining_frac), 2)
+                    amb.eta_high = round(max(amb.eta_low + 0.5, amb.eta_high * remaining_frac), 2)
+                    amb.remaining_distance_m = round(amb.total_distance_m * remaining_frac, 1)
 
-            # Routine tick omits route_geometry to avoid redundant payload on every tick
-            events.append(self._build_position_event(amb, now_iso, include_route_geometry=False))
+                # Routine tick omits route_geometry to avoid redundant payload on every tick
+                events.append(self._build_position_event(amb, now_iso, include_route_geometry=False))
 
-        return events
+            return events
 
     def get_full_state_message(self) -> dict[str, Any]:
-        return {
-            "type": "full_state",
-            "server_time": _iso_now(),
-            "seed": self.seed,
-            "snapshot_version": self.snapshot_version,
-            "active_floods": sorted(self.active_floods),
-            "active_traffic": sorted(self.active_traffic),
-            "failed_hospitals": sorted(self.failed_hospitals),
-            "failed_hospitals": sorted(self.failed_hospitals),
-            "hospitals": [h.model_dump(mode="json") for h in self.hospitals.values()],
-            "ambulances": [
-                {
-                    "ambulance_id": a.ambulance_id,
-                    "case_type": a.case_type,
-                    "severity": a.severity,
-                    "position": a.position.model_dump(),
-                    "primary": a.primary_hospital_id,
-                    "backup": a.backup_hospital_id,
-                    "primary_route": a.primary_route,
-                    "backup_route": a.backup_route,
-                    "eta_minutes": a.eta_minutes,
-                    "eta_low": a.eta_low,
-                    "eta_high": a.eta_high,
-                    "heading_deg": a.heading_deg,
-                    "remaining_distance_m": a.remaining_distance_m,
-                    "next_step": (
-                        s.model_dump()
-                        if (s := _step_for_progress(a.steps, a.route_index, len(a.primary_route)))
-                        else None
-                    ),
-                }
-                for a in self.ambulances.values()
-            ],
-        }
+        with self._lock:
+            return {
+                "type": "full_state",
+                "server_time": _iso_now(),
+                "seed": self.seed,
+                "snapshot_version": self.snapshot_version,
+                "active_floods": sorted(self.active_floods),
+                "active_traffic": sorted(self.active_traffic),
+                "failed_hospitals": sorted(self.failed_hospitals),
+                "hospitals": [h.model_dump(mode="json") for h in self.hospitals.values()],
+                "ambulances": [
+                    {
+                        "ambulance_id": a.ambulance_id,
+                        "case_type": a.case_type,
+                        "severity": a.severity,
+                        "position": a.position.model_dump(),
+                        "primary": a.primary_hospital_id,
+                        "backup": a.backup_hospital_id,
+                        "primary_route": a.primary_route,
+                        "backup_route": a.backup_route,
+                        "eta_minutes": a.eta_minutes,
+                        "eta_low": a.eta_low,
+                        "eta_high": a.eta_high,
+                        "heading_deg": a.heading_deg,
+                        "remaining_distance_m": a.remaining_distance_m,
+                        "next_step": (
+                            s.model_dump()
+                            if (s := _step_for_progress(a.steps, a.route_index, len(a.primary_route)))
+                            else None
+                        ),
+                    }
+                    for a in self.ambulances.values()
+                ],
+            }
 
     def get_snapshot(self) -> dict[str, Any]:
-        return {
-            "version": self.snapshot_version,
-            "server_time": _iso_now(),
-            "seed": self.seed,
-            "freshness": "live",
-            "active_floods": sorted(self.active_floods),
-            "active_traffic": sorted(self.active_traffic),
-            "failed_hospitals": sorted(self.failed_hospitals),
-            "failed_hospitals": sorted(self.failed_hospitals),
-            "hospitals": [h.model_dump(mode="json") for h in self.hospitals.values()],
-        }
+        with self._lock:
+            return {
+                "version": self.snapshot_version,
+                "server_time": _iso_now(),
+                "seed": self.seed,
+                "freshness": "live",
+                "active_floods": sorted(self.active_floods),
+                "active_traffic": sorted(self.active_traffic),
+                "failed_hospitals": sorted(self.failed_hospitals),
+                "hospitals": [h.model_dump(mode="json") for h in self.hospitals.values()],
+            }
 
     def get_or_simulate_run(self, seed: int) -> dict[str, Any]:
+        with self._lock:
+            cached = self._runs_cache.get(seed)
+            if cached is not None:
+                self._runs_cache.move_to_end(seed)
+                return cached
+
         repo_root = Path(__file__).resolve().parents[4]
         run_file = repo_root / "app_build" / ".data" / "runs" / f"{seed}.json"
         if run_file.exists():
-            return json.loads(run_file.read_text(encoding="utf-8"))
+            result = json.loads(run_file.read_text(encoding="utf-8"))
+        else:
+            rng = random.Random(seed)
+            sim_hospitals = generate_hospital_states(seed=seed, at_time=DEFAULT_TIME)
+            cases: list[CaseType] = ["stroke", "cardiac", "trauma", "obstetric"]
+            incidents_out: list[dict[str, Any]] = []
+            nearest_total = 0.0
+            readiness_total = 0.0
+            bounces_avoided = 0
 
-        rng = random.Random(seed)
-        sim_hospitals = generate_hospital_states(seed=seed, at_time=DEFAULT_TIME)
-        cases: list[CaseType] = ["stroke", "cardiac", "trauma", "obstetric"]
-        incidents_out: list[dict[str, Any]] = []
-        nearest_total = 0.0
-        readiness_total = 0.0
-        bounces_avoided = 0
-
-        for idx in range(5):
-            origin = GeoLocation(
-                lat=round(18.96 + rng.random() * 0.16, 4),
-                lon=round(72.81 + rng.random() * 0.10, 4),
-            )
-            case = cases[idx % len(cases)]
-            etas = {
-                h.hospital_id: (
-                    self.routing.get_eta(origin, h.hospital_id, h.location, DEFAULT_TIME).eta_low,
-                    self.routing.get_eta(origin, h.hospital_id, h.location, DEFAULT_TIME).eta_high,
+            for idx in range(5):
+                origin = GeoLocation(
+                    lat=round(18.96 + rng.random() * 0.16, 4),
+                    lon=round(72.81 + rng.random() * 0.10, 4),
                 )
-                for h in sim_hospitals
-            }
-            ranked = rank_hospitals(sim_hospitals, case, etas, DEFAULT_TIME)
-            nearest = min(ranked, key=lambda r: (r.eta_mid, r.hospital.hospital_id))
-            best = ranked[0]
-
-            nearest_total += nearest.expected_minutes
-            readiness_total += best.expected_minutes
-            if nearest.hospital.hospital_id != best.hospital.hospital_id:
-                bounces_avoided += 1
-
-            incidents_out.append(
-                {
-                    "incident_index": idx + 1,
-                    "case_type": case,
-                    "origin": origin.model_dump(),
-                    "nearest_hospital": nearest.hospital.name,
-                    "nearest_expected_minutes": nearest.expected_minutes,
-                    "recommended_hospital": best.hospital.name,
-                    "recommended_expected_minutes": best.expected_minutes,
+                case = cases[idx % len(cases)]
+                etas = {
+                    h.hospital_id: (
+                        self.routing.get_eta(origin, h.hospital_id, h.location, DEFAULT_TIME).eta_low,
+                        self.routing.get_eta(origin, h.hospital_id, h.location, DEFAULT_TIME).eta_high,
+                    )
+                    for h in sim_hospitals
                 }
-            )
+                ranked = rank_hospitals(sim_hospitals, case, etas, DEFAULT_TIME)
+                nearest = min(ranked, key=lambda r: (r.eta_mid, r.hospital.hospital_id))
+                best = ranked[0]
 
-        return {
-            "seed": seed,
-            "source": "simulated",
-            "incidents": incidents_out,
-            "summary": {
-                "nearest_avg_expected_minutes": round(nearest_total / 5.0, 2),
-                "goldenroute_avg_expected_minutes": round(readiness_total / 5.0, 2),
-                "minutes_saved_avg": round((nearest_total - readiness_total) / 5.0, 2),
-                "potential_bounces_avoided": bounces_avoided,
-            },
-        }
+                nearest_total += nearest.expected_minutes
+                readiness_total += best.expected_minutes
+                if nearest.hospital.hospital_id != best.hospital.hospital_id:
+                    bounces_avoided += 1
+
+                incidents_out.append(
+                    {
+                        "incident_index": idx + 1,
+                        "case_type": case,
+                        "origin": origin.model_dump(),
+                        "nearest_hospital": nearest.hospital.name,
+                        "nearest_expected_minutes": nearest.expected_minutes,
+                        "recommended_hospital": best.hospital.name,
+                        "recommended_expected_minutes": best.expected_minutes,
+                    }
+                )
+
+            result = {
+                "seed": seed,
+                "source": "simulated",
+                "incidents": incidents_out,
+                "summary": {
+                    "nearest_avg_expected_minutes": round(nearest_total / 5.0, 2),
+                    "goldenroute_avg_expected_minutes": round(readiness_total / 5.0, 2),
+                    "minutes_saved_avg": round((nearest_total - readiness_total) / 5.0, 2),
+                    "potential_bounces_avoided": bounces_avoided,
+                },
+            }
+
+        with self._lock:
+            self._runs_cache[seed] = result
+            if len(self._runs_cache) > 32:
+                self._runs_cache.popitem(last=False)
+        return result

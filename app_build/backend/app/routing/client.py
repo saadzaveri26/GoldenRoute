@@ -1,4 +1,5 @@
 import os
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -87,10 +88,12 @@ class RoutingService:
         self,
         osrm_url: str | None = None,
         timeout_seconds: float = 1.5,
+        max_cache_entries: int = 2000,
     ) -> None:
         self.osrm_url = (osrm_url or os.getenv("OSRM_URL", "http://localhost:5000")).rstrip("/")
         self.timeout_seconds = timeout_seconds
-        self._cache: dict[tuple[Any, ...], RouteEstimate] = {}
+        self.max_cache_entries = max_cache_entries
+        self._cache: OrderedDict[tuple[Any, ...], RouteEstimate] = OrderedDict()
 
     def clear_cache(self) -> None:
         self._cache.clear()
@@ -214,6 +217,7 @@ class RoutingService:
         )
         cached = self._cache.get(cache_key)
         if cached is not None:
+            self._cache.move_to_end(cache_key)
             return RouteEstimate(
                 hospital_id=cached.hospital_id,
                 eta_low=cached.eta_low,
@@ -271,4 +275,6 @@ class RoutingService:
             from_cache=False,
         )
         self._cache[cache_key] = result
+        if len(self._cache) > self.max_cache_entries:
+            self._cache.popitem(last=False)
         return result

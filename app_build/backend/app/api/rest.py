@@ -1,6 +1,7 @@
+import asyncio
 from typing import Any
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Path as PathParam, Query, Request
 
 from app.api.ws import ws_manager
 from app.schemas import (
@@ -30,7 +31,7 @@ def get_hospitals(
 @rest_router.post("/incident", response_model=IncidentResponse)
 async def create_incident(request: Request, body: IncidentRequest) -> IncidentResponse:
     sim = request.app.state.sim
-    response, events = sim.create_incident(body)
+    response, events = await asyncio.to_thread(sim.create_incident, body)
     for event in events:
         await ws_manager.broadcast(event)
     return response
@@ -39,7 +40,7 @@ async def create_incident(request: Request, body: IncidentRequest) -> IncidentRe
 @rest_router.post("/scenario")
 async def trigger_scenario(request: Request, body: ScenarioRequest) -> dict[str, Any]:
     sim = request.app.state.sim
-    events = sim.apply_scenario(body)
+    events = await asyncio.to_thread(sim.apply_scenario, body)
     for event in events:
         await ws_manager.broadcast(event)
     return {
@@ -56,6 +57,9 @@ def get_snapshot(request: Request) -> dict[str, Any]:
 
 
 @rest_router.get("/runs/{seed}")
-def get_run_by_seed(request: Request, seed: int) -> dict[str, Any]:
+def get_run_by_seed(
+    request: Request,
+    seed: int = PathParam(..., ge=0, le=100000),
+) -> dict[str, Any]:
     sim = request.app.state.sim
     return sim.get_or_simulate_run(seed)

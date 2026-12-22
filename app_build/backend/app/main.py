@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 
@@ -9,15 +10,22 @@ from app.api.rest import rest_router
 from app.api.ws import ws_manager, ws_router
 from app.sim.state import SimulationManager
 
+logger = logging.getLogger("goldenroute.sim")
+
 
 async def _sim_loop(app: FastAPI) -> None:
     while True:
         await asyncio.sleep(2.0)
-        sim: SimulationManager = app.state.sim
-        if sim.ambulances:
-            events = sim.tick()
-            for event in events:
-                await ws_manager.broadcast(event)
+        try:
+            sim: SimulationManager = app.state.sim
+            if sim.ambulances:
+                events = await asyncio.to_thread(sim.tick)
+                for event in events:
+                    await ws_manager.broadcast(event)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Error in simulation tick loop; continuing")
 
 
 @asynccontextmanager
@@ -46,9 +54,9 @@ cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in cors_origins if origin.strip()],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type"],
 )
 
 app.include_router(rest_router)
