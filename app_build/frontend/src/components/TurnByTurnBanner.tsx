@@ -123,10 +123,12 @@ export const TurnByTurnBanner = React.memo(
             </span>
           </div>
           {destination && (
-            <div className="flex items-center gap-1.5 text-right">
-              <span className="text-slate-400">Recommended destination:</span>
-              <span className="font-semibold text-slate-100">{destination.hospital.name}</span>
-              <span className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[11px] text-amber-300">
+            <div className="flex min-w-0 items-center gap-1.5 text-right">
+              <span className="shrink-0 text-slate-400">Recommended:</span>
+              <span className="max-w-[200px] truncate font-semibold text-slate-100">
+                {destination.hospital.name}
+              </span>
+              <span className="shrink-0 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[11px] text-amber-300">
                 {destination.status_label}
               </span>
             </div>

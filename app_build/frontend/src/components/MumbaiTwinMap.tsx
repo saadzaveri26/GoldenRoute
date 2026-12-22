@@ -178,10 +178,13 @@ export function MumbaiTwinMap({
                 'X-GOOG-API-KEY': googleApiKey,
               },
             },
+            tileset: {
+              throttleRequests: true,
+              maximumMemoryUsage: 256,
+            },
           },
-          operation: 'terrain+draw',
           onTilesetLoad: (tileset3d) => {
-            tileset3d.options.maximumScreenSpaceError = 4
+            tileset3d.options.maximumScreenSpaceError = 18
           },
           onTileError: () => {
             onRealismFallback('Realism unavailable, showing standard 3D')
@@ -238,35 +241,54 @@ export function MumbaiTwinMap({
         stroked: true,
         filled: true,
       }),
+      // Ground base ring for every hospital so markers stay anchored
+      new ScatterplotLayer<RankedHospital>({
+        id: 'hospital-base-rings',
+        data: hospitals,
+        getPosition: (d) => [d.hospital.location.lon, d.hospital.location.lat, zOffset + 2],
+        getRadius: 230,
+        radiusMinPixels: 5,
+        radiusMaxPixels: 18,
+        filled: true,
+        stroked: true,
+        lineWidthMinPixels: 1.5,
+        getFillColor: [15, 23, 42, 180],
+        getLineColor: (d) =>
+          d.hospital.hospital_id === primaryHospitalId
+            ? [245, 158, 11, 230]
+            : [148, 163, 184, 150],
+      }),
+      // Confidence band upper hexagonal prism (subtle, proportional)
       new ColumnLayer<RankedHospital>({
         id: 'hospital-confidence-caps',
         data: hospitals,
-        diskResolution: 12,
-        radius: 110,
+        diskResolution: 6,
+        radius: 130,
         extruded: true,
-        elevationScale: 3200,
+        elevationScale: 950,
         getPosition: (d) => [d.hospital.location.lon, d.hospital.location.lat, zOffset],
-        getElevation: (d) => Math.max(0.15, d.p_high),
+        getElevation: (d) => Math.max(0.14, d.p_high),
         getFillColor: (d) =>
-          d.hospital.feed === 'none' ? [226, 232, 240, 110] : [250, 204, 21, 95],
+          d.hospital.feed === 'none' ? [226, 232, 240, 115] : [250, 204, 21, 90],
         transitions: { getElevation: 250 },
       }),
+      // Sleek hexagonal readiness prism proportional to P_ready
       new ColumnLayer<RankedHospital>({
         id: 'hospital-readiness-towers',
         data: hospitals,
-        diskResolution: 12,
-        radius: 175,
+        diskResolution: 6,
+        radius: 205,
         extruded: true,
-        elevationScale: 3200,
+        elevationScale: 950,
         pickable: true,
         getPosition: (d) => [d.hospital.location.lon, d.hospital.location.lat, zOffset],
         getElevation: (d) => Math.max(0.1, d.p_ready),
         getFillColor: (d) => {
           if (d.hospital.hospital_id === selectedHospitalId) return [255, 255, 255, 250]
           if (d.hospital.hospital_id === primaryHospitalId) return [245, 158, 11, 250]
-          if (d.p_ready >= 0.7) return [16, 185, 129, 240]
-          if (d.p_ready >= 0.4) return [251, 191, 36, 235]
-          return [244, 63, 94, 235]
+          if (d.p_ready >= 0.7) return [16, 185, 129, 235]
+          if (d.p_ready >= 0.4) return [251, 191, 36, 230]
+          return [244, 63, 94, 230]
         },
         onClick: (info) => {
           if (info.object) onSelectHospital(info.object)
@@ -488,19 +510,22 @@ export function MumbaiTwinMap({
 
   useEffect(() => {
     if (!realismOn || !standaloneDeckRef.current) return
+    standaloneDeckRef.current.setProps({ layers })
+  }, [layers, realismOn])
+
+  useEffect(() => {
+    if (!realismOn || !standaloneDeckRef.current) return
     const dur = viewState.transitionDuration ?? 0
-    standaloneDeckRef.current.setProps({
-      layers,
-      initialViewState:
-        dur > 0
-          ? {
-              ...viewState,
-              transitionDuration: dur,
-              transitionInterpolator: new FlyToInterpolator(),
-            }
-          : viewState,
-    })
-  }, [layers, viewState, realismOn])
+    if (dur > 0) {
+      standaloneDeckRef.current.setProps({
+        initialViewState: {
+          ...viewState,
+          transitionDuration: dur,
+          transitionInterpolator: new FlyToInterpolator(),
+        },
+      })
+    }
+  }, [viewState, realismOn])
 
   if (!webglAvailable) {
     return (
