@@ -1,0 +1,83 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: app_build/backend/Dockerfile
+    platform: linux/amd64
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      APP_ENV: production
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://localhost,http://localhost}
+      OSRM_URL: http://osrm:5000
+      REDIS_URL: redis://redis:6379/0
+    expose:
+      - "8000"
+    depends_on:
+      redis:
+        condition: service_started
+    networks:
+      - goldenroute_net
+    logging: *default-logging
+
+  redis:
+    image: redis:7.4.2-alpine
+    platform: linux/amd64
+    restart: unless-stopped
+    mem_limit: 128m
+    command: redis-server --save "" --appendonly no --maxmemory 96mb --maxmemory-policy allkeys-lru
+    expose:
+      - "6379"
+    networks:
+      - goldenroute_net
+    logging: *default-logging
+
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:v5.27.1
+    platform: linux/amd64
+    restart: unless-stopped
+    mem_limit: 768m
+    command: osrm-routed --algorithm mld /data/mumbai-latest.osrm
+    volumes:
+      - ./deploy/osrm-data:/data:ro
+    expose:
+      - "5000"
+    networks:
+      - goldenroute_net
+    logging: *default-logging
+
+  caddy:
+    image: caddy:2.9.1-alpine
+    platform: linux/amd64
+    restart: unless-stopped
+    mem_limit: 128m
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./app_build/frontend/dist:/srv/frontend:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+    networks:
+      - goldenroute_net
+    logging: *default-logging
+
+networks:
+  goldenroute_net:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:

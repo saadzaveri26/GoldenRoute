@@ -2,6 +2,11 @@
 .env
 .env.*
 !.env.example
+!.env.production.example
+
+# Processed OSRM map extracts (large binary files)
+deploy/osrm-data/*.osm.pbf
+deploy/osrm-data/*.osrm*
 
 # Python
 __pycache__/

@@ -12,8 +12,23 @@ import type {
   RerouteEvent,
 } from '../types/goldenroute'
 
-const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://127.0.0.1:8000'
-const WS_URL = (import.meta.env.VITE_WS_URL as string | undefined) ?? 'ws://127.0.0.1:8000/ws'
+function resolveApiUrl(): string {
+  const envUrl = (import.meta.env.VITE_API_URL as string | undefined)?.trim()
+  if (envUrl) return envUrl.replace(/\/$/, '')
+  if (import.meta.env.DEV) return 'http://127.0.0.1:8000'
+  return `${window.location.origin}/api`
+}
+
+function resolveWsUrl(): string {
+  const envWs = (import.meta.env.VITE_WS_URL as string | undefined)?.trim()
+  if (envWs) return envWs
+  if (import.meta.env.DEV) return 'ws://127.0.0.1:8000/ws'
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${proto}//${window.location.host}/ws`
+}
+
+const API_URL = resolveApiUrl()
+const WS_URL = resolveWsUrl()
 
 export interface RunComparison {
   seed: number

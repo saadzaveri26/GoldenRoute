@@ -1,7 +1,7 @@
 # GoldenRoute Progress
 
 ## Current Status
-- M5c (UI redesign and polish) complete and verified. Ready for demo.
+- M9 (Deployment) complete. Ready for AWS EC2 `t3.small` deployment.
 
 ## Milestones
 
@@ -43,6 +43,14 @@
 - [x] P2: Type scale & pairing, 4.5:1 contrast & subtle elevation, 8px grid, 150-250ms motion + reduced-motion, loading/empty states, responsive 1366x768 & mobile, tab title/favicon/tooltips
 - [x] After screenshots in `designs/after/`, `production_artifacts/audit-m5c.md`, `DESIGN.md` update, verify all tests & build, push
 
+### M9: Deployment (AWS EC2 t3.small)
+- [x] Runtime dependency audit (Postgres/Redis) & `requirements.txt` cleanup
+- [x] `docker-compose.prod.yml`, `app_build/backend/Dockerfile`, `Caddyfile`, `.env.production.example`
+- [x] Frontend origin-derived `/api` & `/ws` URLs (no hardcoded localhost in prod)
+- [x] `scripts/deploy/prepare_osrm.sh`, `server_setup.sh`, `deploy.sh`, `smoke_test.sh`
+- [x] `docs/deployment.md` runbook (AWS Console, DuckDNS/sslip.io, Budgets, troubleshooting, teardown)
+- [x] Local verification (Docker Compose / tests / frontend build), update `tech_stack.md` & `progress.md`, push
+
 ### M6: Scenario Panel & Compare Mode
 - [x] Scenario panel (flood, traffic, hospital failure, reset)
 - [x] Compare mode (nearest vs readiness)
@@ -72,3 +80,4 @@
 - M8: Added offline-capable scripted Demo Mode (`demoScript.ts`, `DemoBar.tsx`, `Space`/`ArrowRight` shortcuts), `production_artifacts/README.md`, and verified all 20 backend tests, frontend build, and both live servers.
 - M5b: Added OSRM steps & maneuver instruction formatter (`routing/instructions.py`), enriched WS `ambulance_position` & `recommendation_changed`, `useCameraMode`, `CameraModeSwitcher`, `TurnByTurnBanner`, Reroute Moment animation, Standard 3D extruded buildings, Realism mode (`Tile3DLayer` + `Tiles3DLoader` with fallback & <30fps guard), `DESIGN.md`, spike/critique/audit docs; 25/25 backend tests and `npm run build` pass.
 - M5c: Redesigned UI with CARTO Dark Matter vector basemap, fixed 3D tower confidence-spire rendering & dashed backup routes (`@deck.gl/extensions`), unified `caseConfig.ts` & scenario `clear` endpoint, `RecommendationCard`, `EventsStrip`, `PreAlertCard` drawer with readiness ring, `TwinLegend` popover, merged `DemoBar`, `Plus Jakarta Sans` + `JetBrains Mono`, before/after screenshots & critique/audit reports; 27/27 backend tests and `npm run build` pass.
+- M9: Added single-server AWS EC2 (`t3.small`) deployment stack (`docker-compose.prod.yml`, `app_build/backend/Dockerfile`, `Caddyfile`, `.env.production.example`), origin-derived prod API/WS URLs, `scripts/deploy/{prepare_osrm,server_setup,deploy,smoke_test}.sh`, and `docs/deployment.md`; omitted Postgres to save RAM; 27/27 backend tests, `npm run build`, and `docker compose config` pass.

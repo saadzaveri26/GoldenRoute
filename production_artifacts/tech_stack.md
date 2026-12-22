@@ -14,8 +14,8 @@ If you add or change a dependency, update this file in the same task.
 - **FastAPI (Python)**: Async HTTP API and WebSocket server for readiness ranking, scenario triggers, and live state streaming.
 - **Uvicorn**: ASGI server for running FastAPI in development and production.
 - **WebSockets**: Real-time bidirectional streaming of ambulance positions, readiness updates, and scenario events.
-- **Redis**: In-memory store for live hospital/ambulance state and fast pub/sub.
-- **PostgreSQL + PostGIS**: Persistent spatial storage for Mumbai hospital locations, road corridors, and flood zones.
+- **Redis**: In-memory store (`redis:7.4.2-alpine`, persistence disabled for low RAM).
+- **Static JSON / Python Seed Data**: Real Mumbai hospital metadata and recorded simulation runs (`app_build/.data/`), replacing PostgreSQL/PostGIS at runtime to save ~250–400 MB RAM on a 2 GB `t3.small` instance.
 
 ## Routing
 - **OSRM (Open Source Routing Machine) on OpenStreetMap data**: Local deterministic road routing for Mumbai with time-of-day and flood-zone travel time adjustments.
@@ -24,6 +24,6 @@ If you add or change a dependency, update this file in the same task.
 - **scikit-learn / XGBoost**: Readiness prior model trained on simulated historical hospital and traffic data.
 
 ## Hosting & Tooling
-- **Vercel**: Frontend static/SPA hosting.
-- **Render or Railway**: Backend FastAPI, Redis, and PostgreSQL hosting.
+- **AWS EC2 (`t3.small`, Ubuntu 24.04, `ap-south-1`) + Docker Compose**: Single-server production host running Caddy, FastAPI, Redis, and OSRM within 1.54 GB container memory limits + 2 GB swap.
+- **Caddy (`caddy:2.9.1-alpine`)**: Static frontend serving, `/api` & `/ws` reverse proxy, zstd/gzip compression, and automatic Let's Encrypt HTTPS.
 - **Impeccable**: Design system, UI critique, accessibility audit, and craft verification (`PRODUCT.md`, `DESIGN.md`).
